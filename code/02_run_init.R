@@ -62,8 +62,8 @@
 #' at which projections are considered zero. Projections without observations are excluded.
 #' It avoids projecting hotspots in geographical areas non-connected to observed distribution.
 #' 
-#' @param MODEL_3D Boolean - Computations and projections are extended 
-#' to the vertical dimension. This option requires 3-dimensional predictors.
+#' @param MODEL_4D Boolean - Computations and projections are extended 
+#' to the vertical dimension. This option requires 4-dimensional predictors.
 #' 
 #' @details Various data transformations between DATA_SOURCE and DATA_TYPE include:
 #' - "occurrence" to "presence_only" (default; not recommended for > 50 targets)
@@ -105,7 +105,7 @@ run_init <- function(FOLDER_NAME = "test_run",
                      ENSEMBLE = TRUE,
                      N_BOOTSTRAP = 10,
                      CUT = NULL,
-                     MODEL_3D = FALSE){
+                     MODEL_4D = FALSE){
   
   # --- 1. Initialization and setup
   set.seed(123)  # Set seed for reproducibility
@@ -321,7 +321,7 @@ run_init <- function(FOLDER_NAME = "test_run",
   CALL[["ENSEMBLE"]] <- ENSEMBLE
   CALL[["N_BOOTSTRAP"]] <- N_BOOTSTRAP
   CALL[["CUT"]] <- CUT
-  CALL[["MODEL_3D"]] <- MODEL_3D
+  CALL[["MODEL_4D"]] <- MODEL_4D
   
   # --- 7. Wrap up and save
   # --- 7.1. Save file(s)
