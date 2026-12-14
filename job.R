@@ -4,16 +4,15 @@
 #' =============================================================================
 
 # --- 0. Start up and load functions
-# All will be called in the config file later
 rm(list=ls())
 closeAllConnections()
 start_time <- Sys.time()
 timestamp <- format(start_time, "%Y-%m-%d-%H-%M")
 target_dir <- "/net/sea/work/hsavioz/phd/cephalopod/input/TARGETS/"
-setwd("/net/sea/work/hsavioz/phd/cephalopod/CEPHALOPOD_3D")
+setwd("/net/sea/work/hsavioz/phd/cephalopod/CEPHALOPOD_4D")
 source(file = "./code/00_config.R")
 
-dataset_name <- "MEMENTO_2026-07-31_1970-2014" # "MEMENTO_2026-07-31_1970-2014", "Yang2020" 
+dataset_name <- "MEMENTO_2026-12-09" # "MEMENTO_2026-12-09", "MEMENTO_2026-07-31", "Yang2020" 
 target_var <- "n2oexc" # "n2o", "n2oexc", "dpn2o"
 target_unit <- "nmolkg" # "nmolkg", "natm"
 zmin <- 200
@@ -27,7 +26,7 @@ DOWNSTREAM = TRUE
 # --- 1. List the available species
 # Within the user defined selection criteria
 list_bio <- list_bio_wrapper(FOLDER_NAME = run_name,
-                             DATA_SOURCE = paste0(target_dir, dataset_name, "_", target_var, "_", target_unit, "_equalwidth_10_samples_1000_subsample_9_CEPHALOPOD_INPUT.csv"), # occurrence ; abundance ; biomass ; MAG; or path to a .csv file
+                             DATA_SOURCE = paste0(target_dir, dataset_name, "_", target_var, "_", target_unit, "_CEPHALOPOD_INPUT.csv"), # occurrence ; abundance ; biomass ; MAG; or path to a .csv file
                              SAMPLE_SELECT = list(MIN_SAMPLE = 50, TARGET_MIN_DEPTH = zmin, TARGET_MAX_DEPTH = zmax, START_YEAR = 1970, STOP_YEAR = 2026))
 
 # ------------------------------------------------------------------------------
@@ -95,7 +94,7 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                            ENSEMBLE = TRUE,
                            N_BOOTSTRAP = 10,
                            CUT = NULL,
-                           MODEL_3D = FALSE)
+                           MODEL_4D = FALSE)
 
 # --- 3. Query biological data
 # Get the biological data of the species we wish to model
