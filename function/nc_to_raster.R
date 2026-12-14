@@ -26,9 +26,10 @@ nc_to_raster <- function(MONTH, NC, MIN_DEPTH, MAX_DEPTH){
   id <- match(dim(ncvar), unlist(nc_dimsize0)) # Match dimensions with variable
   nc_dimsize0 <- nc_dimsize0[id] # Reorder dimensions
   
-  # --- 1.4. Extract latitude, longitude, and resolution information
+  # --- 1.4. Extract latitude, longitude, depth and resolution information
   lon <- as.numeric(nc$dim$lon$vals) # Longitude values
   lat <- as.numeric(nc$dim$lat$vals) # Latitude values
+  #depth <- as.numeric(nc$dim$depth$vals) # Depth values
   res <- abs(lon[1] - lon[2]) # Resolution is the difference between two consecutive longitudes
   
   # --- 2. Reorder the variable data and dimensions based on expected dimension names

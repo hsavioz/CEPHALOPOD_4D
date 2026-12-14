@@ -68,7 +68,7 @@ save_outputs <- function(run_name) {
     stop("CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH and TARGET_MAX_DEPTH are required for the 2-D downstream output.")
   }
   
-
+  
   # --- 5. Loop over species
   
   for (sp in CALL$SP_SELECT) {
@@ -117,7 +117,7 @@ save_outputs <- function(run_name) {
       
       
       # --- 7.1 Projection
-        
+      
       yhat_proj <- MODEL[[model]]$proj$y_hat
       
       fn_projyhat <- file.path(
@@ -172,20 +172,20 @@ save_outputs <- function(run_name) {
       
       
       # --- 7.2 Variable importance
-        
-        vip <- as.data.frame(MODEL[[model]]$vip)
-        
-        if ("variable" %in% names(vip)) {
-          vip$variable <- as.character(vip$variable)
-        }
-        
-        fn_vip <- file.path(dir_md, "vip.feather")
-        feather::write_feather(vip, fn_vip)
-        
+      
+      vip <- as.data.frame(MODEL[[model]]$vip)
+      
+      if ("variable" %in% names(vip)) {
+        vip$variable <- as.character(vip$variable)
+      }
+      
+      fn_vip <- file.path(dir_md, "vip.feather")
+      feather::write_feather(vip, fn_vip)
+      
       
       # --- 7.3 Evaluation / residuals
       
-      eval <- build_eval_table(MODEL=MODEL, QUERY=QUERY, model=model)
+      eval <- build_eval_table(MODEL=MODEL, QUERY=QUERY, CALL=CALL, model=model)
       fn_eval <- file.path(dir_md,"eval.feather")
       feather::write_feather(eval, fn_eval)
       
@@ -275,7 +275,7 @@ save_outputs <- function(run_name) {
       
       
       # --- 8.2 Ensemble VIP
-        
+      
       vip_ensemble <- as.data.frame(MODEL$ENSEMBLE$vip)
       
       if ("variable" %in% names(vip_ensemble)) {
@@ -291,7 +291,7 @@ save_outputs <- function(run_name) {
       # across the retained model predictions for the same CV fold and row.
       #
       
-      eval_ensemble <- build_ensemble_eval_table(MODEL=MODEL, QUERY=QUERY, models=models_to_save)
+      eval_ensemble <- build_ensemble_eval_table(MODEL=MODEL, QUERY=QUERY, CALL=CALL, models=models_to_save)
       feather::write_feather(eval_ensemble,file.path(dir_ens,"eval.feather"))
     }
     
@@ -305,243 +305,161 @@ save_outputs <- function(run_name) {
 
 
 # =============================================================================
-# Evaluation table
+# Helpers
 # =============================================================================
 
-build_eval_table <- function(MODEL, QUERY, model) {
+# Observation metadata from QUERY$S, with explicit and verbose numeric coercion
+.build_obs_metadata <- function(QUERY) {
+  
+  S <- as.data.frame(QUERY$S)
+  
+  to_num <- function(x, nm, allow_multi = FALSE) {
+    if (is.factor(x)) x <- as.character(x)
+    if (is.list(x))   x <- vapply(x, function(v) if (length(v)) as.character(v[1]) else NA_character_, "")
+    out <- suppressWarnings(as.numeric(x))
+    lost <- is.na(out) & !is.na(x)
+    
+    # 2-D workflow: depths of binned observations are stored as "d1;d2;..."
+    # and are intentionally left as NA for now.
+    if (allow_multi) lost <- lost & !grepl(";", x, fixed = TRUE)
+    
+    if (any(lost)) {
+      warning(sum(lost), " non-missing '", nm, "' values became NA when ",
+              "coerced to numeric (e.g. '",
+              paste(utils::head(unique(x[lost]), 3), collapse = "', '"),
+              "'). Check the column in QUERY$S.", call. = FALSE)
+    }
+    out
+  }
+  
+  tibble::tibble(
+    observation_id = seq_len(nrow(S)),
+    longitude = to_num(S$decimallongitude, "decimallongitude"),
+    latitude  = to_num(S$decimallatitude,  "decimallatitude"),
+    depth     = if ("depth" %in% names(S)) to_num(S$depth, "depth", allow_multi = TRUE) else NA_real_,
+    time      = if ("month" %in% names(S)) S$month else NA_real_
+  )
+}
+
+
+# Predictions of every CV fold for one model, in long format
+.collect_fold_predictions <- function(final_fit_list, n_obs, model = NA_character_) {
+  
+  dplyr::bind_rows(lapply(seq_along(final_fit_list), function(fold) {
+    
+    pred <- as.data.frame(tune::collect_predictions(final_fit_list[[fold]]))
+    
+    if (".row" %in% names(pred)) {
+      row_id <- pred$.row
+    } else {
+      warning("No .row column in predictions for model '", model, "', fold ",
+              fold, ": falling back to row order, which may not match QUERY$S.",
+              call. = FALSE)
+      row_id <- seq_len(nrow(pred))
+    }
+    
+    # Make sure the row indices can actually refer to QUERY$S
+    split_n <- tryCatch(nrow(final_fit_list[[fold]]$splits[[1]]$data),
+                        error = function(e) NA_integer_)
+    if (!is.na(split_n) && split_n != n_obs) {
+      warning("Model '", model, "', fold ", fold, ": the data used for ",
+              "resampling has ", split_n, " rows but QUERY$S has ", n_obs,
+              ". .row will not map onto QUERY$S correctly.", call. = FALSE)
+    }
+    if (any(row_id < 1 | row_id > n_obs, na.rm = TRUE)) {
+      warning("Model '", model, "', fold ", fold, ": .row values outside ",
+              "1..", n_obs, " (max = ", max(row_id), ").", call. = FALSE)
+    }
+    
+    tibble::tibble(
+      model          = model,
+      observation_id = row_id,
+      fold           = fold,
+      observed       = pred$measurementvalue,
+      predicted      = pred$.pred
+    )
+  }))
+}
+
+
+# Join metadata, back-transform target, compute residuals
+.finalize_eval_table <- function(eval, obs, QUERY, CALL) {
+  
+  eval <- dplyr::left_join(eval, obs, by = "observation_id",
+                           relationship = "many-to-one")
+  
+  n_unmatched <- sum(is.na(eval$longitude) | is.na(eval$latitude))
+  if (n_unmatched > 0) {
+    warning(n_unmatched, " of ", nrow(eval), " evaluation rows have no matching ",
+            "observation in QUERY$S (observation_id / .row mismatch).",
+            call. = FALSE)
+  }
+  
+  if (!is.null(CALL$TARGET_TRANSFORMATION)) {
+    source(CALL$TARGET_TRANSFORMATION)
+    eval <- eval %>%
+      dplyr::mutate(
+        observed  = target_transformation(observed,  REVERSE = TRUE,
+                                          PARAM = QUERY$target_transformation),
+        predicted = target_transformation(predicted, REVERSE = TRUE,
+                                          PARAM = QUERY$target_transformation)
+      )
+  }
+  
+  eval %>%
+    dplyr::mutate(residual = observed - predicted) %>%
+    dplyr::select(longitude, latitude, depth, time,
+                  observed, predicted, residual, fold)
+}
+
+
+# =============================================================================
+# Evaluation table (single model)
+# =============================================================================
+
+build_eval_table <- function(MODEL, QUERY, CALL, model) {
   
   final_fit_list <- MODEL[[model]]$final_fit
   
-  if (is.null(final_fit_list) ||
-      length(final_fit_list) == 0) {
-    
-    warning(
-      "No final_fit found for model ",
-      model
-    )
-    
+  if (is.null(final_fit_list) || length(final_fit_list) == 0) {
+    warning("No final_fit found for model ", model)
     return(NULL)
   }
   
+  obs  <- .build_obs_metadata(QUERY)
+  pred <- .collect_fold_predictions(final_fit_list, nrow(obs), model)
   
-  # Observation metadata
-  
-  obs <- QUERY$S
-  
-  obs$observation_id <- seq_len(nrow(obs))
-  obs$longitude <- as.numeric(obs$decimallongitude)
-  obs$latitude <- as.numeric(obs$decimallatitude)
-  
-  # Depth is present in the current occurrence / abundance queries.
-  # For future 3-D workflows it should remain a numeric column in QUERY$S.
-  if ("depth" %in% names(obs)) {
-    obs$depth <- suppressWarnings(
-      as.numeric(obs$depth)
-    )
-  } else {
-    obs$depth <- NA_real_
-  }
-  
-  if ("month" %in% names(obs)) {
-    obs$time <- obs$month
-  } else {
-    obs$time <- NA_real_
-  }
-  
-  
-  # Extract predictions for every CV fold
-  
-  eval_list <- lapply(
-    seq_along(final_fit_list),
-    function(fold) {
-      
-      pred <- final_fit_list[[fold]] %>%
-        collect_predictions() %>%
-        as.data.frame()
-      
-      # last_fit() normally supplies .row. If it is absent, fall back to the
-      # row ordering of the predictions.
-      if (".row" %in% names(pred)) {
-        row_id <- pred$.row
-      } else {
-        row_id <- seq_len(nrow(pred))
-      }
-      
-      tibble::tibble(
-        observation_id = row_id,
-        fold = fold,
-        observed = pred$measurementvalue,
-        predicted = pred$.pred
-      )
-    }
-  ) %>%
-    dplyr::bind_rows()
-  
-  
-  # Join observation metadata
-  eval <- eval_list %>%
-    dplyr::left_join(
-      obs %>%
-        dplyr::select(
-          observation_id,
-          longitude,
-          latitude,
-          depth,
-          time
-        ),
-      by = "observation_id"
-    ) %>%
-    dplyr::mutate(
-      residual = observed - predicted
-    ) %>%
-    dplyr::select(
-      longitude,
-      latitude,
-      depth,
-      time,
-      observed,
-      predicted,
-      residual,
-      fold
-    )
-  
-  return(eval)
+  .finalize_eval_table(pred, obs, QUERY, CALL)
 }
-
 
 
 # =============================================================================
 # Ensemble evaluation table
 # =============================================================================
 
-build_ensemble_eval_table <- function(MODEL, QUERY, models) {
+build_ensemble_eval_table <- function(MODEL, QUERY, CALL, models) {
   
-  if (length(models) == 0) {
-    return(NULL)
-  }
+  if (length(models) == 0) return(NULL)
   
+  obs <- .build_obs_metadata(QUERY)
   
-  eval_models <- lapply(
-    models,
-    function(model) {
-      
-      final_fit_list <- MODEL[[model]]$final_fit
-      
-      if (is.null(final_fit_list)) {
-        return(NULL)
-      }
-      
-      lapply(
-        seq_along(final_fit_list),
-        function(fold) {
-          
-          pred <- final_fit_list[[fold]] %>%
-            collect_predictions() %>%
-            as.data.frame()
-          
-          if (".row" %in% names(pred)) {
-            row_id <- pred$.row
-          } else {
-            row_id <- seq_len(nrow(pred))
-          }
-          
-          tibble::tibble(
-            model = model,
-            observation_id = row_id,
-            fold = fold,
-            predicted = pred$.pred
-          )
-        }
-      ) %>%
-        dplyr::bind_rows()
-    }
-  ) %>%
-    dplyr::bind_rows()
+  eval_models <- dplyr::bind_rows(lapply(models, function(model) {
+    final_fit_list <- MODEL[[model]]$final_fit
+    if (is.null(final_fit_list) || length(final_fit_list) == 0) return(NULL)
+    .collect_fold_predictions(final_fit_list, nrow(obs), model)
+  }))
   
+  if (is.null(eval_models) || nrow(eval_models) == 0) return(NULL)
   
-  if (nrow(eval_models) == 0) {
-    return(NULL)
-  }
-  
-  
-  # Average model predictions within each observation and CV fold
-  
+  # Average across models within each observation and CV fold. "observed" is
+  # identical across models (shared QUERY$FOLDS), so carry it through.
   ensemble_pred <- eval_models %>%
-    dplyr::group_by(
-      observation_id,
-      fold
-    ) %>%
+    dplyr::group_by(observation_id, fold) %>%
     dplyr::summarise(
-      predicted = mean(
-        predicted,
-        na.rm = TRUE
-      ),
-      .groups = "drop"
+      observed  = dplyr::first(observed),
+      predicted = mean(predicted, na.rm = TRUE),
+      .groups   = "drop"
     )
   
-  
-  # Observation metadata
-  
-  obs <- QUERY$S
-  
-  obs$observation_id <- seq_len(
-    nrow(obs)
-  )
-  
-  obs$longitude <- as.numeric(
-    obs$decimallongitude
-  )
-  
-  obs$latitude <- as.numeric(
-    obs$decimallatitude
-  )
-  
-  if ("depth" %in% names(obs)) {
-    obs$depth <- suppressWarnings(
-      as.numeric(obs$depth)
-    )
-  } else {
-    obs$depth <- NA_real_
-  }
-  
-  if ("month" %in% names(obs)) {
-    obs$time <- obs$month
-  } else {
-    obs$time <- NA_real_
-  }
-  
-  
-  # Observed values
-  
-  observed <- QUERY$Y$measurementvalue
-  
-  
-  eval <- ensemble_pred %>%
-    dplyr::mutate(
-      observed = observed[observation_id],
-      residual = observed - predicted
-    ) %>%
-    dplyr::left_join(
-      obs %>%
-        dplyr::select(
-          observation_id,
-          longitude,
-          latitude,
-          depth,
-          time
-        ),
-      by = "observation_id"
-    ) %>%
-    dplyr::select(
-      longitude,
-      latitude,
-      depth,
-      time,
-      observed,
-      predicted,
-      residual,
-      fold
-    )
-  
-  return(eval)
+  .finalize_eval_table(ensemble_pred, obs, QUERY, CALL)
 }

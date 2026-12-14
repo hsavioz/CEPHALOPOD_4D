@@ -18,7 +18,7 @@ if(!require("caret")){install.packages("caret")}
 if(!require("xgboost")){install.packages("xgboost")}
 
 # --- 2.3. Data table opening and storage
-if(!require("RPostgreSQL")){install.packages("RPostgreSQL")} # MATOU & ATLANTECO
+#if(!require("RPostgreSQL")){install.packages("RPostgreSQL")} # MATOU & ATLANTECO
 if(!require("feather")){install.packages("feather")}
 if(!require("vroom")){install.packages("vroom")}
 
@@ -112,3 +112,4 @@ source("./function/CEPHALOPOD_to_netcdf.R")
 
 # --- Model specific parameters
 MAX_CLUSTERS <- 20
+

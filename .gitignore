@@ -2,7 +2,7 @@
 .Rhistory
 .RData
 .Ruserdata
-job.R
+!job.R
 job2.R
 .bash_profile
 run_script.sh

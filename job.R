@@ -1,22 +1,34 @@
 #' ============================= MASTER SCRIPT =================================
-#' For the Blue-Cloud 2026 project workbench
-#' A. Schickele 2024
+#' For the first chapter of my doctoral thesis
+#' H. Savioz, 2026
 #' =============================================================================
 
 # --- 0. Start up and load functions
 # All will be called in the config file later
 rm(list=ls())
 closeAllConnections()
+start_time <- Sys.time()
+timestamp <- format(start_time, "%Y-%m-%d-%H-%M")
+target_dir <- "/net/sea/work/hsavioz/phd/cephalopod/input/TARGETS/"
 setwd("/net/sea/work/hsavioz/phd/cephalopod/CEPHALOPOD_3D")
 source(file = "./code/00_config.R")
-run_name <- "MEMENTO_2026-06-18_000_cephalopod_setup"
+
+dataset_name <- "MEMENTO_2026-07-31_1970-2014" # "MEMENTO_2026-07-31_1970-2014", "Yang2020" 
+target_var <- "n2oexc" # "n2o", "n2oexc", "dpn2o"
+target_unit <- "nmolkg" # "nmolkg", "natm"
+zmin <- 200
+zmax <- 300
+predictor_set <- "woa18bio"
+run_name <- paste0(dataset_name, "_", target_var, "_", target_unit, "_", predictor_set, "_", zmin, "-", zmax, "_", "subsample_e_9_", timestamp)
+
 MAX_CLUSTER = 20
+DOWNSTREAM = TRUE
 
 # --- 1. List the available species
 # Within the user defined selection criteria
 list_bio <- list_bio_wrapper(FOLDER_NAME = run_name,
-                             DATA_SOURCE = "/net/sea/work/hsavioz/phd/cephalopod/input/TARGETS/file.csv", # occurrence ; abundance ; biomass ; MAG; or path to a .csv file
-                             SAMPLE_SELECT = list(MIN_SAMPLE = 50, TARGET_MIN_DEPTH = 0, TARGET_MAX_DEPTH = 200, START_YEAR = 1970, STOP_YEAR = 2014))
+                             DATA_SOURCE = paste0(target_dir, dataset_name, "_", target_var, "_", target_unit, "_equalwidth_10_samples_1000_subsample_9_CEPHALOPOD_INPUT.csv"), # occurrence ; abundance ; biomass ; MAG; or path to a .csv file
+                             SAMPLE_SELECT = list(MIN_SAMPLE = 50, TARGET_MIN_DEPTH = zmin, TARGET_MAX_DEPTH = zmax, START_YEAR = 1970, STOP_YEAR = 2026))
 
 # ------------------------------------------------------------------------------
 # --- USER INPUT: Define the list of species to consider
@@ -33,11 +45,42 @@ sp_list <- list_bio %>%
 subfolder_list <- run_init(FOLDER_NAME = run_name,
                            SP_SELECT = sp_list,
                            WORMS_CHECK = FALSE,
-                           FAST = TRUE,
+                           FAST = FALSE,
                            LOAD_FROM = NULL,
                            DATA_TYPE = "continuous", # presence_only ; continuous ; proportions
-                           ENV_VAR = c("climatology_M_0_0","climatology_i_0_50","climatology_t_0_50","climatology_p_0_50","climatology_n_0_50","climatology_omega_ca_SODA","climatology_A_PAR_regridded"),
-                           ENV_PATH = NULL, # replace by local path to environmental predictors : https://data.d4science.net/m9WC
+                           ENV_VAR = c(#"woa18_t_monthly_mldavg_025deg",
+                                       #"woa18_s_monthly_mldavg_025deg",
+                                       #"woa18_o_monthly_mldavg_025deg",
+                                       #"woa18_o_monthly_bmldavg0_100_025deg",
+                                       #"woa18_o_monthly_bmldavg50_150_025deg",
+                                       #"woa18_o_monthly_bsrfavg50_150_025deg",
+                                       #"woa18_A_monthly_mldavg_025deg",
+                                       #"woa18_A_monthly_bmldavg0_100_025deg",
+                                       #"woa18_A_monthly_bmldavg50_150_025deg",
+                                       #"woa18_A_monthly_bsrfavg50_150_025deg",
+                                       #"woa18_n_monthly_mldavg_025deg",
+                                       #"woa18_p_monthly_mldavg_025deg",
+                                       #"MIMOC_ML_v2.2_025deg",
+                                       #"GMIS_A_CHLA_025deg",
+                                       "woa18_decav_t_monthly", 
+                                       "woa18_decav_s_monthly", 
+                                       "woa18_all_o_monthly", 
+                                       "woa18_all_A_monthly", 
+                                       "woa18_all_n_monthly", 
+                                       "woa18_all_p_monthly", 
+                                       "woa18_all_i_monthly",
+                                       "climatology_M_0_0",
+                                       #"climatology_bathymetry_min_etopo1",
+                                       #"climatology_ph_total_SODA", 
+                                       "climatology_A_CHLA_regridded", 
+                                       "climatology_A_PAR_regridded",
+                                       "climatology_S_PP_regridded",
+                                       #"climatology_CHL_1998_2020_CMEMS"
+                                       "climatology_TOT_POC_CMEMS"
+                                       #"climatology_EKE_allmonths", 
+                                       #"climatology_fsle_aviso_2000_2020"
+                                       ),
+                           ENV_PATH = "/net/sea/work/hsavioz/phd/cephalopod/input/PREDICTORS", # replace by local path to environmental predictors : https://data.d4science.net/m9WC
                            METHOD_PA = "density",
                            PER_RANDOM = 0,
                            PA_ENV_STRATA = TRUE,
@@ -46,12 +89,13 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                            ENV_COR = 0.8,
                            NFOLD = 3,
                            FOLD_METHOD = "lon",
-                           MODEL_LIST = c("GLM","MLP","BRT","GAM","SVM","RF"), # light version
+                           MODEL_LIST = c("GLM", "GAM", "SVM", "MLP", "RF", "BRT"), # "GAM","GLM","MLP","BRT","SVM","RF"
                            LEVELS = 3,
-                           TARGET_TRANSFORMATION = NULL,
+                           TARGET_TRANSFORMATION = "/net/sea/work/hsavioz/phd/cephalopod/CEPHALOPOD_3D/function/target_transformation_yj_auto.R",
                            ENSEMBLE = TRUE,
                            N_BOOTSTRAP = 10,
-                           CUT = 0)
+                           CUT = NULL,
+                           MODEL_3D = FALSE)
 
 # --- 3. Query biological data
 # Get the biological data of the species we wish to model
@@ -124,10 +168,10 @@ mcmapply(FUN = standard_maps,
          mc.cores = min(length(subfolder_list), MAX_CLUSTERS), USE.NAMES = FALSE, mc.preschedule = FALSE)
 
 # --- 12.2. Partial Dependence Plots (PDP)
-mcmapply(FUN = pdp,
-         FOLDER_NAME = run_name,
-         SUBFOLDER_NAME = subfolder_list,
-         mc.cores = min(length(subfolder_list), MAX_CLUSTERS), USE.NAMES = FALSE, mc.preschedule = FALSE)
+# mcmapply(FUN = pdp,
+#          FOLDER_NAME = run_name,
+#          SUBFOLDER_NAME = subfolder_list,
+#          mc.cores = min(length(subfolder_list), MAX_CLUSTERS), USE.NAMES = FALSE, mc.preschedule = FALSE)
 
 # --- 12.4 User synthesis
 user_synthesis(FOLDER_NAME = run_name)
@@ -137,82 +181,27 @@ user_synthesis(FOLDER_NAME = run_name)
 #===============================================================================
 # ADDED SECTION FOR DOWNSTREAM TREATMENTS AND PLOTS
 
-library(rhdf5)
-library(terra)
-library(feather)
+if (DOWNSTREAM) {
+#   
+  source("./function/array_to_nc.R")
+  source("./function/downstream.R")
+  #run_name <- "MEMENTO_2026-07-31_1970-2014_n2oexc_nmolkg_woa18bio_700-800_2026-09-22-11-42"
+  # runs <- list.files(path ="./output/", pattern="MEMENTO_2026-07-31_1970-2014_n2oexc_nmolkg_woa18bio_", include.dirs=TRUE)
+  # for (i in 1:length(runs)) {
+  #   save_outputs(runs[i])
+  # }
+  save_outputs(run_name)
 
-#---- 0. Create output directory outside CEPHALOPOD source directory
-dir_out <- paste0("/net/sea/work/hsavioz/phd/cephalopod/output/", run_name)
-dir.create(dir_out)
-
-#---- 1. Load CALL object, save structure as .txt
-load(paste0("./output/", run_name, "/CALL.RData"))
-writeLines(capture.output(str(CALL, max.level = Inf)), 
-           paste0(dir_out, "/CALL.txt"))
-
-#---- 2. Loop over species and models, save outputs required for downstream workflow
-for (sp in CALL$SP_SELECT) {
-  
-  # create subdirectory for each species
-  dir_sp <- paste0(dir_out, "/", sp)
-  dir.create(dir_sp)
-  
-  # load MODEL and QUERY objects
-  load(paste0("./output/", run_name, "/", sp, "/MODEL.RData"))
-  writeLines(capture.output(str(MODEL, max.level = Inf)),
-             paste0(dir_out, "/MODEL.txt"))
-  
-  load(paste0("./output/", run_name, "/", sp, "/QUERY.RData"))
-  writeLines(capture.output(str(QUERY, max.level = Inf)),
-             paste0(dir_out, "/QUERY.txt"))
-  
-  # save MESS projection as .h5
-  mess_raster <- rast(QUERY$MESS)
-  crs(mess_raster) <- "EPSG:4326"
-  mess_array <- as.array(mess_raster)
-  fn_projmess <- paste0(dir_sp, "proj_mess.h5")
-  h5createFile(fn_projmess)
-  h5write(mess_array, fn_projmess, "proj_mess")
-  
-  # loop over MODEL_LIST
-  for (model in CALL$MODEL_LIST) {
-    
-    # create subsubdirectory for each model
-    dir_md <- paste0(dir_sp, "/", model)
-    dir.create(dir_md)
-    
-    # save target projections as .h5
-    fn_projyhat <- paste0(dir_md, "proj_yhat.h5")
-    h5createFile(fn_projyhat)
-    h5write(MODEL$model$proj$y_hat, fn_projyhat, "proj_yhat")
-    
-    # save tandard deviation projections as .h5
-    fn_projsd <- paste0(dir_md, "proj_sd.h5")
-    h5createFile(fn_projsd)
-    h5write(MODEL$model$proj$r_sd, fn_projsd, "proj_sd")
-    
-    # save partial dependence plots as .feather
-    fn_pdp <- paste0(dir_md, "pdp.feather")
-    write_feather(MODEL$model$pdp_all[[sp]], fn_pdp)
-    
-    # save variable importance as .feather
-    fn_vip <- paste0(dir_md, "vip.feather")
-    write_feather(as.data.frame(MODEL$model$vip), fn_vip)
-    
-    # save input and estimated targets as .feather
-    # MERGE IN ONE DATAFRAME
-    fn_y <- paste0(dir_md, "y.feather")
-    write_feather(as.data.frame(MODEL$model$res$y_all), fn_y)
-    fn_yhat <- paste0(dir_md, "y_hat.feather")
-    write_feather(as.data.frame(MODEL$model$res$y_hat_all), fn_yhat)
-    
-  }
-  
 }
 
 
 # copy job.R to corresponding output directory
+job_path <- paste0(getwd(), "/job.R")
+job_copy <- paste0(getwd(), "/output/", run_name, "/job_", timestamp, ".R")
+file.copy(job_path, job_copy)
 
+# clean environment
+rm(list=ls())
 
 #===============================================================================
 
