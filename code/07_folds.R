@@ -46,8 +46,8 @@ folds <- function(FOLDER_NAME = NULL,
   tmp <- cbind(Y, QUERY$X, QUERY$S)
   
   # --- 2.2. Parameter check
-  if(CALL$FOLD_METHOD != "kfold" & CALL$FOLD_METHOD != "lon"){
-    stop("FOLD_METHOD not implemented or incorrect. It should be 'kfold' or 'lon'")
+  if(!CALL$FOLD_METHOD %in% c("kfold", "lon", "profile")){
+    stop("FOLD_METHOD not implemented or incorrect. It should be 'kfold', 'lon' or 'profile'")
   }
 
   # --- 2.3. Normal k-fold re sampling
@@ -69,6 +69,27 @@ folds <- function(FOLDER_NAME = NULL,
     folds <- group_vfold_cv(data = tmp,
                             group = c(decimallongitude),
                             v = CALL$NFOLD)
+  }
+  
+  # --- 2.5. Profile block re sampling
+  # Spatial blocks, all depths and months of a block fall in the same fold
+  if(CALL$FOLD_METHOD == "profile"){
+    grp <- fold_groups(LON = tmp$decimallongitude,
+                       LAT = tmp$decimallatitude,
+                       BIN = if(CALL$MODEL_4D) tmp$depth_bin else NULL,
+                       NFOLD = CALL$NFOLD,
+                       BLOCK_DEG = CALL$FOLD_BLOCK_DEG)
+    ids <- paste0("Fold", formatC(seq_len(CALL$NFOLD), width = nchar(CALL$NFOLD), flag = "0"))
+    splits <- lapply(seq_len(CALL$NFOLD), function(k) {
+      rsample::make_splits(list(analysis = which(grp$fold != k), assessment = which(grp$fold == k)), data = tmp)
+    })
+    folds <- rsample::manual_rset(splits, ids)
+    
+    # --- 2.5.1. Report the balance between folds
+    n_fold <- rowSums(grp$counts[, "total", drop = FALSE])
+    message("PROFILE FOLDS: ", length(unique(grp$block)), " blocks of ", paste(CALL$FOLD_BLOCK_DEG, collapse = "x"), " degrees. Rows per fold: ", paste(n_fold, collapse = " "))
+    message("PROFILE FOLDS: rows per depth bin (columns) and fold (rows):\n", paste(capture.output(print(grp$counts[, colnames(grp$counts) != "total", drop = FALSE])), collapse = "\n"))
+    if(min(n_fold) < 20 || max(abs(n_fold / mean(n_fold) - 1)) > 0.25) warning("PROFILE FOLDS: unbalanced folds (", paste(n_fold, collapse = " "), "), consider a smaller FOLD_BLOCK_DEG")
   }
 
   # --- 3. Append QUERY and CALL objects
