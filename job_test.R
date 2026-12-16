@@ -17,7 +17,7 @@ source(file = "./code/00_config.R")
 # --- 0.1. Test settings
 MODEL_4D <- FALSE
 FOLD_METHOD <- "lon" # "kfold" ; "lon" ; "profile"
-MODEL_LIST <- c("GLM", "GAM", "SVM", "MLP", "RF", "BRT") # "GAM","GLM","MLP","BRT","SVM","RF"
+MODEL_LIST <- c("GLM", "GAM", "SVM", "MLP", "RF", "BRT") # "GLM", "GAM", "SVM", "MLP", "RF", "BRT"
 RFE <- FALSE
 ENV_COR <- 0.8
 N_BOOTSTRAP <- 5

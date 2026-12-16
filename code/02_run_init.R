@@ -113,7 +113,7 @@ run_init <- function(FOLDER_NAME = "test_run",
                      ENV_COR = 0.8,
                      NFOLD = 3,
                      FOLD_METHOD = "lon", 
-                     MODEL_LIST = c("GLM","GAM","RF","MLP","SVM","BRT"),
+                     MODEL_LIST = c("GLM", "GAM", "SVM", "MLP", "RF", "BRT"),
                      LEVELS = 3,
                      TARGET_TRANSFORMATION = NULL,
                      ENSEMBLE = TRUE,
@@ -182,15 +182,6 @@ run_init <- function(FOLDER_NAME = "test_run",
   # --- 1.3. Load parameters
   load(paste0(in_path, "/CALL.RData"))
   
-  # --- 1.4. Depth coverage
-  if(MODEL_4D){
-    zr <- range(DEPTH_LEVELS)
-    if(zr[1] > CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH | zr[2] < CALL$SAMPLE_SELECT$TARGET_MAX_DEPTH){
-      message("MODEL_4D: DEPTH_LEVELS (", zr[1], "-", zr[2], " m) do not cover the target depth range (", CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH, "-", CALL$SAMPLE_SELECT$TARGET_MAX_DEPTH, " m): observations outside DEPTH_LEVELS will be dropped")
-    } 
-    message("MODEL_4D: FEATURE_MIN_DEPTH and FEATURE_MAX_DEPTH are not used, predictors are kept at every level of DEPTH_LEVELS")
-  }
-  
   # --- 2. Create new directory if needed
   # If we want to use an old list_bio without changing the directory
   if(!is.null(LOAD_FROM)){
@@ -203,6 +194,15 @@ run_init <- function(FOLDER_NAME = "test_run",
       message(paste(Sys.time(), "******************** START : run_init ********************"))
     } # if exists
   } # if LOAD_FROM
+  
+  # --- 2.1. Depth coverage
+  if(MODEL_4D){
+    zr <- range(DEPTH_LEVELS)
+    if(zr[1] > CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH | zr[2] < CALL$SAMPLE_SELECT$TARGET_MAX_DEPTH){
+      message("MODEL_4D: DEPTH_LEVELS (", zr[1], "-", zr[2], " m) do not cover the target depth range (", CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH, "-", CALL$SAMPLE_SELECT$TARGET_MAX_DEPTH, " m): observations outside DEPTH_LEVELS will be dropped")
+    } 
+    message("MODEL_4D: FEATURE_MIN_DEPTH and FEATURE_MAX_DEPTH are not used, predictors are kept at every level of DEPTH_LEVELS")
+  }
   
   # --- 3. Check the taxonomic assignation - WORMS_CHECK
   # Only if TRUE and data_source != proportions // you may want to turn it off if the data are not adapted (e.g., functional, MAGs)
@@ -285,8 +285,8 @@ run_init <- function(FOLDER_NAME = "test_run",
   
   # --- 5.3. Provide a list per month, containing raster stack of all variables
   # Also plot the native predictor distribution for each variable
-  if(MODEL_4D) message("MODEL_4D: predictors are still depth-averaged between FEATURE_MIN_DEPTH and FEATURE_MAX_DEPTH (temporary)")
   ENV_DATA <- vector("list", 12)
+  ENV_VAR_3D <- NULL # variables with a depth dimension (4D only)
   pdf(paste0(project_wd, "/output/", FOLDER_NAME, "/Available_predictors.pdf"))
   par(mfrow = c(4,2), oma = c(0,0,2,0))
   
@@ -297,7 +297,8 @@ run_init <- function(FOLDER_NAME = "test_run",
                             result <- nc_to_raster(MONTH = m,
                                                    NC = x,
                                                    MIN_DEPTH = CALL$SAMPLE_SELECT$FEATURE_MIN_DEPTH,
-                                                   MAX_DEPTH = CALL$SAMPLE_SELECT$FEATURE_MAX_DEPTH)
+                                                   MAX_DEPTH = CALL$SAMPLE_SELECT$FEATURE_MAX_DEPTH,
+                                                   DEPTH_LEVELS = DEPTH_LEVELS)
                             return(result)
                           })
     
@@ -309,48 +310,76 @@ run_init <- function(FOLDER_NAME = "test_run",
     # Extract the actual raster from the nc_to_raster output
     stack_month <- lapply(stack_month, function(x) x[[1]])
     
+    # In 4D, the variables with several layers are the depth-resolved ones
+    if(MODEL_4D){
+      n_lyr <- sapply(stack_month, terra::nlyr)
+      ENV_VAR_3D <- ENV_VAR[n_lyr > 1]
+      if(length(ENV_VAR_3D) == 0) stop("MODEL_4D = TRUE needs at least one predictor with a depth dimension")
+      lyr_names <- unname(unlist(mapply(function(v, n) if(n > 1) env_layer_name(v, DEPTH_LEVELS) else v, ENV_VAR, n_lyr, SIMPLIFY = FALSE)))
+    }
+    
     # Convert list of SpatRasters to a SpatRaster collection (equivalent to stack in raster)
     stack_month <- rast(stack_month)
     
     # --- 5.3.2. Assign proper names to the raster layers
-    names(stack_month) <- ENV_VAR
+    if(MODEL_4D){
+        names(stack_month) <- lyr_names 
+      } else {
+        names(stack_month) <- ENV_VAR
+      }
     
     # --- 5.3.3. Plot the native range in a PDF
     # Enables the user to see if one variable has a very different range than others
     # Loops over each variable to ensure all are plotted by the terra library
-    for(f in 1:nlyr(stack_month)){
+    plot_lyr <- 1:nlyr(stack_month)
+    if(MODEL_4D){
+      z_plot <- DEPTH_LEVELS[unique(round(seq(1, length(DEPTH_LEVELS), length.out = 3)))]
+      plot_lyr <- which(names(stack_month) %in% c(setdiff(ENV_VAR, ENV_VAR_3D), outer(ENV_VAR_3D, z_plot, env_layer_name)))
+    }
+    for(f in plot_lyr){
       plot(stack_month[[f]], main = paste(names(stack_month)[f], "\n month n°:", m, "-", unlist(dim_info)),
            col = viridis::viridis(100), cex.main = 0.6) 
     } # end f feature layer loop
     
     # --- 5.3.4. Synchronize NAs across predictors and assign to list
-    ENV_DATA[[m]] <- synchroniseNA(stack_month)
+    if(MODEL_4D){
+      ENV_DATA[[m]] <- env_sync_levels(stack_month, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS)
+    } else {
+      ENV_DATA[[m]] <- synchroniseNA(stack_month)
+    }
     message(paste(Sys.time(), "--- ENV. STACK : month", m, "done \t"))
   }  # End month loop
   
   dev.off()
   
   # --- 5.4. Synchronize NAs across months
-  # --- 5.4.1. Extract the base layer (first raster of each month)
-  base_r <- lapply(ENV_DATA, function(x) x[[1]]) %>% 
-    rast() %>% 
-    synchroniseNA() %>% 
-    .[[1]]
-  
-  # Normalize base raster to be used for NA alignment
-  base_r <- base_r / base_r
-  
-  # --- 5.4.2. Multiply each monthly stack by the base raster to align NAs
-  ENV_DATA <- lapply(ENV_DATA, function(x) {
-    x <- x * base_r  # Apply the normalization
-    names(x) <- ENV_VAR  # Ensure layer names are preserved
-    x <- terra::wrap(x) # Ensure that we can save it in a RData file
-    return(x)
-  })
+  if(MODEL_4D){
+    # Level by level (see env4d.R)
+    ENV_DATA <- env_sync_months(ENV_DATA, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS)
+    ENV_DATA <- lapply(ENV_DATA, terra::wrap) # Ensure that we can save it in a RData file
+  } else {
+    # --- 5.4.1. Extract the base layer (first raster of each month)
+    base_r <- lapply(ENV_DATA, function(x) x[[1]]) %>% 
+      rast() %>% 
+      synchroniseNA() %>% 
+      .[[1]]
+    
+    # Normalize base raster to be used for NA alignment
+    base_r <- base_r / base_r
+    
+    # --- 5.4.2. Multiply each monthly stack by the base raster to align NAs
+    ENV_DATA <- lapply(ENV_DATA, function(x) {
+      x <- x * base_r  # Apply the normalization
+      names(x) <- ENV_VAR  # Ensure layer names are preserved
+      x <- terra::wrap(x) # Ensure that we can save it in a RData file
+      return(x)
+    })
+  }
   
   # --- 6. Update CALL object
   # --- 6.1. Append CALL with ENV_DATA
   CALL[["ENV_DATA"]] <- ENV_DATA
+  CALL[["ENV_VAR_3D"]] <- ENV_VAR_3D
   
   # --- 6.2. Append CALL with DATA_TYPE
   # Define it the same as DATA_SOURCE if left blank
