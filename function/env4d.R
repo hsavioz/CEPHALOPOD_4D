@@ -55,3 +55,38 @@ env_sync_months <- function(ENV_DATA, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS){
     return(rast(r))
   })
 }
+
+# --- 5. Values of all layers at the points XY (matrix: lon, lat), without the ID column
+env_extract <- function(R, XY){
+  v <- terra::extract(R, XY)
+  return(as.matrix(v[, names(v) != "ID", drop = FALSE]))
+}
+
+# --- 6. Bracketing levels of each depth: index k of the last level <= depth and weight w of level k + 1
+env_bracket <- function(DEPTH, DEPTH_LEVELS){
+  k <- pmin(findInterval(DEPTH + 1e-9, DEPTH_LEVELS), length(DEPTH_LEVELS) - 1)
+  w <- (DEPTH - DEPTH_LEVELS[k]) / (DEPTH_LEVELS[k + 1] - DEPTH_LEVELS[k])
+  w[abs(w) < 1e-9] <- 0
+  w[abs(w - 1) < 1e-9] <- 1
+  return(list(k = k, w = w))
+}
+
+# --- 7. Predictors at the sample depths: linear interpolation between the two bracketing levels
+# V: matrix of layer values (rows = samples, columns = layers named variable@depth or variable)
+env_interp <- function(V, DEPTH, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS){
+  b <- env_bracket(DEPTH, DEPTH_LEVELS)
+  X <- matrix(NA_real_, nrow(V), length(ENV_VAR), dimnames = list(NULL, ENV_VAR))
+  for(v in ENV_VAR){
+    if(v %in% ENV_VAR_3D){
+      c_lo <- match(env_layer_name(v, DEPTH_LEVELS[b$k]), colnames(V))
+      c_hi <- match(env_layer_name(v, DEPTH_LEVELS[b$k + 1]), colnames(V))
+      if(anyNA(c_lo) | anyNA(c_hi)) stop("env_interp: layer of ", v, " not found")
+      lo <- V[cbind(seq_len(nrow(V)), c_lo)]
+      hi <- V[cbind(seq_len(nrow(V)), c_hi)]
+      X[, v] <- ifelse(b$w == 0, lo, ifelse(b$w == 1, hi, (1 - b$w) * lo + b$w * hi))
+    } else {
+      X[, v] <- V[, v]
+    }
+  }
+  return(X)
+}

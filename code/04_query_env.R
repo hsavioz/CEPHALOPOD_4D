@@ -34,7 +34,11 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
   
   # --- 1.3. Get environmental feature names
   CALL$ENV_DATA <- lapply(CALL$ENV_DATA, function(x) terra::rast(x)) # Unpack the rasters first
-  features_name <- names(CALL$ENV_DATA[[1]])
+  if(CALL$MODEL_4D) {
+    features_name <- CALL$ENV_VAR
+  } else {
+    features_name <- names(CALL$ENV_DATA[[1]])
+  }
 
   # --- 2. Re-grid sample to raster resolution and filter invalid rows
   res <- terra::res(CALL$ENV_DATA[[1]])[1]  # Resolution of raster
@@ -47,57 +51,104 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
     ) %>%
     dplyr::filter(!is.na(decimallatitude) & !is.na(decimallongitude) & !is.na(month))  # Remove rows with NA in lat, long, or month
   
+  # --- 2.1. 4D: keep the samples inside the depth range of the vertical grid
+  if (CALL$MODEL_4D) {
+    n0 <- nrow(sample)
+    sample <- sample %>% 
+      mutate(depth = as.numeric(depth)) %>% 
+      dplyr::filter(!is.na(depth) & depth >= min(CALL$DEPTH_LEVELS) & depth <= max(CALL$DEPTH_LEVELS))
+    message(paste("Removed", n0 - nrow(sample), "of", n0, "samples outside the depth range of DEPTH_LEVELS."))
+  }
+  
   # --- 2.3. Early return if insufficient data
   if (nrow(sample) <= CALL$SAMPLE_SELECT$MIN_SAMPLE) {
     log_sink(FILE = sinkfile, START = FALSE)
     return(NULL)
   }
   
-  # --- 3. Group by coordinates and month, aggregate duplicate samples
+  # --- 3. Group by coordinates and month (and depth in 4D), aggregate duplicate samples
+  keys <- c("decimallongitude", "decimallatitude", "month")
+  if (CALL$MODEL_4D) keys <- c(keys, "depth")
   S <- sample %>%
     dplyr::select(-names(QUERY$Y)) %>%
-    group_by(decimallongitude, decimallatitude, month) %>%
+    group_by(across(all_of(keys))) %>%
     reframe(across(everything(), ~ str_flatten(unique(.x), collapse = ";"))) %>% 
     mutate(ID = row_number())  # Generate new row IDs
   
-  # --- 4. Average biological measurement per group of identical coordinates and month
+  # --- 4. Average biological measurement per group of identical coordinates, month (and depth in 4D)
   Y <- sample %>%
-    dplyr::select(decimallongitude, decimallatitude, month, names(QUERY$Y)) %>%
-    group_by(decimallongitude, decimallatitude, month) %>%
+    dplyr::select(all_of(keys), names(QUERY$Y)) %>%
+    group_by(across(all_of(keys))) %>%
     reframe(across(everything(), \(x) mean(x, na.rm = TRUE)), .groups = "drop") %>%
     dplyr::select(names(QUERY$Y))
   
   # --- 5. Extract environmental data for the sampling stations
-  X <- matrix(NA, nrow = nrow(S), ncol = length(features_name))
-  to_remove <- NULL
-  
-  for (j in seq_len(nrow(S))) {
-    month <- as.numeric(S$month[j])
-    features <- CALL$ENV_DATA[[month]]
+  if (CALL$MODEL_4D) {
+    # --- 5.1. 4D: month by month, all layers at once, then linear interpolation to the sample depth
+    X <- matrix(NA_real_, nrow = nrow(S), ncol = length(features_name), dimnames = list(NULL, features_name))
     
-    xy <- S[j, c("decimallongitude", "decimallatitude")] %>% as.data.frame()
-    
-    # Extract environmental data using terra::extract
-    env_values <- terra::extract(features, xy)[-1]
-    
-    # If any NA values, find the nearest non-NA cell
-    if (is.na(sum(env_values))) {
-      r_dist <- terra::distance(features[[1]], 
-                                terra::vect(xy, geom = c("decimallongitude", "decimallatitude"), crs="+proj=longlat +datum=WGS84"))  # Distance to points
-      non_na_mask <- !is.na(terra::values(features[[1]]))
-      r_dist[!non_na_mask] <- NA  # Exclude areas with NA values
-      r_dist[r_dist > 500e3] <- NA
+    for (m in sort(unique(as.numeric(S$month)))) {
+      idx <- which(as.numeric(S$month) == m)
+      features <- CALL$ENV_DATA[[m]]
       
-      if (any(!is.na(terra::values(r_dist)))) {
-        nearest_idx <- where.min(r_dist) # Find the nearest valid cell
-        env_values <- terra::extract(features, nearest_idx[1,2]) # Extract from the first min cell ID
-      } else {
-        to_remove <- c(to_remove, j)  # Mark row for removal if too far inland
+      xy <- as.matrix(S[idx, c("decimallongitude", "decimallatitude")])
+      X_m <- env_interp(env_extract(features, xy), S$depth[idx], features_name, CALL$ENV_VAR_3D, CALL$DEPTH_LEVELS)
+      
+      # --- 5.2. Land cell (shallowest level NA): nearest ocean cell within 500 km
+      # A sample in an ocean cell below the predictor seafloor is not moved, it is removed below
+      ref <- features[[env_layer_name(CALL$ENV_VAR_3D[1], CALL$DEPTH_LEVELS[1])]]
+      for (i in which(!complete.cases(X_m))) {
+        xy_i <- xy[i, , drop = FALSE]
+        if (is.na(env_extract(ref, xy_i)[1, 1])) {
+          r_dist <- terra::distance(ref, terra::vect(as.data.frame(xy_i), geom = c("decimallongitude", "decimallatitude"), crs = "+proj=longlat +datum=WGS84"))
+          r_dist[is.na(terra::values(ref))] <- NA  # Exclude areas with NA values
+          r_dist[r_dist > 500e3] <- NA
+          if (any(!is.na(terra::values(r_dist)))) {
+            nearest_idx <- where.min(r_dist)
+            V_i <- as.matrix(terra::extract(features, nearest_idx[1, 2]))
+            X_m[i, ] <- env_interp(V_i, S$depth[idx[i]], features_name, CALL$ENV_VAR_3D, CALL$DEPTH_LEVELS)
+          }
+        }
       }
-    } # End if NA
+      X[idx, ] <- X_m
+    }
     
-    X[j, ] <- unlist(env_values)
-  } # End j nrow(S) loop
+    # Land too far inland, or sample below the predictor seafloor
+    to_remove <- which(!complete.cases(X))
+    
+  } else {
+    # --- 5.3. 3D
+    X <- matrix(NA, nrow = nrow(S), ncol = length(features_name))
+    to_remove <- NULL
+    
+    for (j in seq_len(nrow(S))) {
+      month <- as.numeric(S$month[j])
+      features <- CALL$ENV_DATA[[month]]
+      
+      xy <- S[j, c("decimallongitude", "decimallatitude")] %>% as.data.frame()
+      
+      # Extract environmental data using terra::extract
+      env_values <- terra::extract(features, xy)[-1]
+      
+      # If any NA values, find the nearest non-NA cell
+      if (is.na(sum(env_values))) {
+        r_dist <- terra::distance(features[[1]], 
+                                  terra::vect(xy, geom = c("decimallongitude", "decimallatitude"), crs="+proj=longlat +datum=WGS84"))  # Distance to points
+        non_na_mask <- !is.na(terra::values(features[[1]]))
+        r_dist[!non_na_mask] <- NA  # Exclude areas with NA values
+        r_dist[r_dist > 500e3] <- NA
+        
+        if (any(!is.na(terra::values(r_dist)))) {
+          nearest_idx <- where.min(r_dist) # Find the nearest valid cell
+          env_values <- terra::extract(features, nearest_idx[1,2]) # Extract from the first min cell ID
+        } else {
+          to_remove <- c(to_remove, j)  # Mark row for removal if too far inland
+        }
+      } # End if NA
+      
+      X[j, ] <- unlist(env_values)
+    } # End j nrow(S) loop
+  }
   
   X <- as.data.frame(X)
   colnames(X) <- features_name
@@ -110,9 +161,18 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
     message(paste("Removed", length(to_remove), "rows due to missing environmental data."))
   }
   
+  # --- 6.1. 4D: sample depth as an explicit predictor
+  if (CALL$MODEL_4D & isTRUE(CALL$DEPTH_AS_PREDICTOR)) X$depth <- as.numeric(S$depth)
+  
   # --- 7. Environmental thinning
   # We keep one observation per environmental space bin
   # Recommended for large datasets only, alleviates bias in the environmental space
+  
+  # --- 7.0. 4D: environmental thinning would average samples from different depths, it is not used
+  if (CALL$MODEL_4D & !is.null(CALL$ENV_THINNING)) {
+    message("ENV_THINNING is not used in 4D.")
+    CALL$ENV_THINNING <- NULL
+  }
   
   # --- 7.1. Testing if inputs are right
   input_test <- lapply(CALL$ENV_THINNING, function(x)(x %in% CALL$ENV_VAR))
