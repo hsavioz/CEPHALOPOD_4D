@@ -1,0 +1,57 @@
+#' =============================================================================
+#' Helpers for depth-resolved environmental data (MODEL_4D = TRUE)
+#' ENV_DATA[[month]] is a SpatRaster with the layers "variable@depth" for the depth-resolved
+#' variables (ENV_VAR_3D) and "variable" for the 2D variables, which are stored once.
+#' =============================================================================
+
+# --- 1. Layer name of a depth-resolved variable at depth z (vectorised)
+env_layer_name <- function(v, z) paste0(v, "@", z)
+
+# --- 2. All variables at depth Z as a 2D stack, layers named after the variables
+env_slice <- function(R, Z, ENV_VAR, ENV_VAR_3D){
+  r <- R[[ifelse(ENV_VAR %in% ENV_VAR_3D, env_layer_name(ENV_VAR, Z), ENV_VAR)]]
+  names(r) <- ENV_VAR
+  return(r)
+}
+
+# --- 3. Synchronise the NAs across variables within each level, never across levels
+# 2D variables keep the version synchronised at the shallowest level (valid wherever the ocean is valid)
+env_sync_levels <- function(R, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS){
+  s <- lapply(DEPTH_LEVELS, function(z) synchroniseNA(env_slice(R, z, ENV_VAR, ENV_VAR_3D)))
+  
+  # Reassemble in the original order: var@z1, var@z2, ... for depth-resolved variables, var for 2D variables
+  r <- lapply(ENV_VAR, function(v){
+    if(v %in% ENV_VAR_3D){
+      y <- rast(lapply(s, function(l) l[[v]]))
+      names(y) <- env_layer_name(v, DEPTH_LEVELS)
+    } else {
+      y <- s[[1]][[v]]
+    }
+    return(y)
+  })
+  return(rast(r))
+}
+
+# --- 4. Synchronise the NAs across months, level by level
+# The mask of a level is built with the first depth-resolved variable; 2D variables use the mask of the shallowest level
+env_sync_months <- function(ENV_DATA, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS){
+  mask <- lapply(DEPTH_LEVELS, function(z){
+    m <- synchroniseNA(rast(lapply(ENV_DATA, function(x) x[[env_layer_name(ENV_VAR_3D[1], z)]])))[[1]]
+    terra::ifel(is.na(m), NA, 1)
+  })
+  mask_3d <- rast(mask)
+  
+  lapply(ENV_DATA, function(x){
+    r <- lapply(ENV_VAR, function(v){
+      if(v %in% ENV_VAR_3D){
+        y <- x[[env_layer_name(v, DEPTH_LEVELS)]] * mask_3d
+        names(y) <- env_layer_name(v, DEPTH_LEVELS)
+      } else {
+        y <- x[[v]] * mask[[1]]
+        names(y) <- v
+      }
+      return(y)
+    })
+    return(rast(r))
+  })
+}
