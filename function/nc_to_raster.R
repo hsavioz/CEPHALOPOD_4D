@@ -7,8 +7,11 @@
 #' @param NC environmental .nc file to extract the data from
 #' @param MIN_DEPTH minimum depth range for extraction
 #' @param MAX_DEPTH maximum depth range for extraction
+#' @param DEPTH_LEVELS NULL (default): the layers between MIN_DEPTH and MAX_DEPTH are averaged.
+#' Otherwise increasing depths (m) onto which depth-resolved variables are linearly regridded,
+#' one raster layer per level.
 
-nc_to_raster <- function(MONTH, NC, MIN_DEPTH, MAX_DEPTH){
+nc_to_raster <- function(MONTH, NC, MIN_DEPTH, MAX_DEPTH, DEPTH_LEVELS = NULL){
   
   # --- 1. Read .nc file information
   # --- 1.1. Open the netCDF file
@@ -61,23 +64,30 @@ nc_to_raster <- function(MONTH, NC, MIN_DEPTH, MAX_DEPTH){
     depth <-  nc$dim$depth$vals # Extract the depth available
     d_id <- 1 # Default to first depth layer
     if (nc_dimsize[[3]] > 1) {
-      # --- 4.2. Select depth range within the specified minimum and maximum depth
-      depth_bnds <- abs(depth[-length(depth)] - depth[-1]) # Calculate depth intervals
-      depth <- depth[-length(depth)] # Remove last element of depth vector
-      depth_id <- which(depth >= MIN_DEPTH & depth <= MAX_DEPTH) # Find depth layers within the specified range
-      
-      # --- 4.3. Compute weighted mean across depth bounds for selected layers
-      ncvar <- apply(ncvar[,,depth_id], c(1, 2), function(x) sum(x * depth_bnds[depth_id] / sum(depth_bnds[depth_id])))
+      if (!is.null(DEPTH_LEVELS)) {
+        # --- 4.1. 4D: keep the vertical dimension, regridded onto DEPTH_LEVELS (ncvar becomes lon x lat x level)
+        ncvar <- regrid_depth(ncvar, depth, DEPTH_LEVELS)
+      } else {
+        # --- 4.2. Select depth range within the specified minimum and maximum depth
+        depth_bnds <- abs(depth[-length(depth)] - depth[-1]) # Calculate depth intervals
+        depth <- depth[-length(depth)] # Remove last element of depth vector
+        depth_id <- which(depth >= MIN_DEPTH & depth <= MAX_DEPTH) # Find depth layers within the specified range
+        
+        # --- 4.3. Compute weighted mean across depth bounds for selected layers
+        ncvar <- apply(ncvar[,,depth_id], c(1, 2), function(x) sum(x * depth_bnds[depth_id] / sum(depth_bnds[depth_id])))
+      }
     }
   }
   
   # --- 5. Create a SpatRaster object using the terra package
-  r <- rast(nrow = length(lat), ncol = length(lon), 
+  # Depth-resolved variables (4D) have one layer per level
+  nl <- ifelse(length(dim(ncvar)) == 3, dim(ncvar)[3], 1)
+  r <- rast(nrow = length(lat), ncol = length(lon), nlyr = nl,
             xmin = min(lon) - 0.5 * res, xmax = max(lon) + 0.5 * res, 
             ymin = min(lat) - 0.5 * res, ymax = max(lat) + 0.5 * res)
   
   # Assign the extracted variable data to the SpatRaster object
-  values(r) <- as.vector(ncvar)
+  values(r) <- if (nl == 1) as.vector(ncvar) else matrix(ncvar, ncol = nl)
   
   # --- 6. Reverse latitude and/or longitude if needed
   # Reverse latitude if it is in descending order
