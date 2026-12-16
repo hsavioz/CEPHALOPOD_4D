@@ -46,8 +46,10 @@
 #' QUERY objects and CALL. If NULL, no removal occurs.
 #' 
 #' @param NFOLD An integer specifying the number of folds to train each algorithm.
-#' @param FOLD_METHOD A method for creating folds - either random split "kfold" 
-#' or longitudinal split "lon".
+#' @param FOLD_METHOD A method for creating folds - random split "kfold", longitudinal 
+#' split "lon", or spatial blocks keeping whole profiles together "profile".
+#' @param FOLD_BLOCK_DEG Block size in degrees used when FOLD_METHOD is "profile": c(lon, lat),
+#' or one value for longitude bands only.
 #' 
 #' @param MODEL_LIST A list of algorithms to train.
 #' @param LEVELS The hyperparameter grid size for each parameter.
@@ -62,8 +64,20 @@
 #' at which projections are considered zero. Projections without observations are excluded.
 #' It avoids projecting hotspots in geographical areas non-connected to observed distribution.
 #' 
-#' @param MODEL_4D Boolean - Computations and projections are extended 
-#' to the vertical dimension. This option requires 4-dimensional predictors.
+#' @param MODEL_4D Boolean - Computations and projections are extended to the vertical
+#' dimension (continuous targets only). Requires depth-resolved predictors and DEPTH_LEVELS.
+#' @param DEPTH_LEVELS Increasing depths (m) of the vertical grid used to regrid the predictors 
+#' and to project the target. Only used if MODEL_4D is TRUE.
+#' @param DEPTH_AS_PREDICTOR Boolean - Adds the sample depth as an explicit predictor.
+#' @param DEPTH_BINS NULL or increasing bin edges (m) for depth thinning and case weights. If NULL, 
+#' one bin per DEPTH_LEVELS entry, with edges at the midpoints between levels.
+#' @param DEPTH_THINNING Boolean - Randomly subsamples the depth bins that hold more than 
+#' DEPTH_THINNING_N observations.
+#' @param DEPTH_THINNING_N Maximum number of observations kept per depth bin. If NULL, the median bin count.
+#' @param CASE_WEIGHTS Boolean - Weights each observation by the inverse of the number of 
+#' observations in its depth bin, so that every depth bin contributes equally to the fit.
+#' @param CASE_WEIGHTS_MAX NULL or numeric >= 1 - Upper limit of the ratio between the largest and 
+#' the smallest weight.
 #' 
 #' @details Various data transformations between DATA_SOURCE and DATA_TYPE include:
 #' - "occurrence" to "presence_only" (default; not recommended for > 50 targets)
@@ -98,14 +112,51 @@ run_init <- function(FOLDER_NAME = "test_run",
                      RFE = TRUE,
                      ENV_COR = 0.8,
                      NFOLD = 3,
-                     FOLD_METHOD = "lon",
+                     FOLD_METHOD = "lon", 
                      MODEL_LIST = c("GLM","GAM","RF","MLP","SVM","BRT"),
                      LEVELS = 3,
                      TARGET_TRANSFORMATION = NULL,
                      ENSEMBLE = TRUE,
                      N_BOOTSTRAP = 10,
                      CUT = NULL,
-                     MODEL_4D = FALSE){
+                     MODEL_4D = FALSE,
+                     DEPTH_LEVELS = NULL,
+                     DEPTH_AS_PREDICTOR = FALSE,
+                     DEPTH_BINS = NULL,
+                     DEPTH_THINNING = FALSE,
+                     DEPTH_THINNING_N = NULL,
+                     CASE_WEIGHTS = FALSE,
+                     CASE_WEIGHTS_MAX = NULL,
+                     FOLD_BLOCK_DEG = c(5, 5)){
+  
+  # --- 0. Check the arguments
+  # --- 0.1. Folds
+  if(!FOLD_METHOD %in% c("kfold", "lon", "profile")){
+    stop("FOLD_METHOD should be 'kfold', 'lon' or 'profile'")
+  }
+  if(!is.numeric(FOLD_BLOCK_DEG) || !length(FOLD_BLOCK_DEG) %in% 1:2 || any(FOLD_BLOCK_DEG <= 0)) {
+    stop("FOLD_BLOCK_DEG should be one (lon) or two positive numbers (lon, lat) in degrees")
+  }
+  
+  # --- 0.2. Depth-resolved run
+  if(MODEL_4D){
+    if(!identical(DATA_TYPE, "continuous")) stop("MODEL_4D = TRUE is only implemented for DATA_TYPE = 'continuous'")
+    if(!is.null(CUT)) stop("MODEL_4D = TRUE requires CUT = NULL")
+    if(!is.numeric(DEPTH_LEVELS) || anyNA(DEPTH_LEVELS) || length(DEPTH_LEVELS) < 2 || any(DEPTH_LEVELS < 0) || is.unsorted(DEPTH_LEVELS, strictly = TRUE)) stop("DEPTH_LEVELS should be at least 2 strictly increasing depths >= 0")
+    if(!is.null(DEPTH_BINS) && (!is.numeric(DEPTH_BINS) || anyNA(DEPTH_BINS) || length(DEPTH_BINS) < 2 || is.unsorted(DEPTH_BINS, strictly = TRUE))) stop("DEPTH_BINS should be NULL or at least 2 strictly increasing bin edges")
+    if(!is.null(DEPTH_THINNING_N) && (!is.numeric(DEPTH_THINNING_N) || DEPTH_THINNING_N <= 0)) stop("DEPTH_THINNING_N should be NULL or a positive number")
+    if(!is.null(CASE_WEIGHTS_MAX) && (!is.numeric(CASE_WEIGHTS_MAX) || CASE_WEIGHTS_MAX < 1)) stop("CASE_WEIGHTS_MAX should be NULL or >= 1")
+    if(FOLD_METHOD != "profile") warning("MODEL_4D = TRUE: observations of one profile can be split between training and testing folds, FOLD_METHOD = 'profile' is recommended")
+    
+    # Bin edges: one bin per level, edges at the midpoints between levels
+    DEPTH_BIN_EDGES <- DEPTH_BINS
+    if(is.null(DEPTH_BIN_EDGES)) DEPTH_BIN_EDGES <- c(DEPTH_LEVELS[1], head(DEPTH_LEVELS, -1) + diff(DEPTH_LEVELS) / 2, tail(DEPTH_LEVELS, 1))
+  } else {
+    # 3D run: reset the depth options so that CALL$MODEL_4D alone decides the branch
+    if(!is.null(DEPTH_LEVELS) || DEPTH_AS_PREDICTOR || DEPTH_THINNING || CASE_WEIGHTS) warning("MODEL_4D = FALSE: the depth options are ignored")
+    DEPTH_LEVELS <- DEPTH_BINS <- DEPTH_BIN_EDGES <- DEPTH_THINNING_N <- CASE_WEIGHTS_MAX <- NULL
+    DEPTH_AS_PREDICTOR <- DEPTH_THINNING <- CASE_WEIGHTS <- FALSE
+  }
   
   # --- 1. Initialization and setup
   set.seed(123)  # Set seed for reproducibility
@@ -130,6 +181,15 @@ run_init <- function(FOLDER_NAME = "test_run",
   
   # --- 1.3. Load parameters
   load(paste0(in_path, "/CALL.RData"))
+  
+  # --- 1.4. Depth coverage
+  if(MODEL_4D){
+    zr <- range(DEPTH_LEVELS)
+    if(zr[1] > CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH | zr[2] < CALL$SAMPLE_SELECT$TARGET_MAX_DEPTH){
+      message("MODEL_4D: DEPTH_LEVELS (", zr[1], "-", zr[2], " m) do not cover the target depth range (", CALL$SAMPLE_SELECT$TARGET_MIN_DEPTH, "-", CALL$SAMPLE_SELECT$TARGET_MAX_DEPTH, " m): observations outside DEPTH_LEVELS will be dropped")
+    } 
+    message("MODEL_4D: FEATURE_MIN_DEPTH and FEATURE_MAX_DEPTH are not used, predictors are kept at every level of DEPTH_LEVELS")
+  }
   
   # --- 2. Create new directory if needed
   # If we want to use an old list_bio without changing the directory
@@ -225,7 +285,7 @@ run_init <- function(FOLDER_NAME = "test_run",
   
   # --- 5.3. Provide a list per month, containing raster stack of all variables
   # Also plot the native predictor distribution for each variable
-  
+  if(MODEL_4D) message("MODEL_4D: predictors are still depth-averaged between FEATURE_MIN_DEPTH and FEATURE_MAX_DEPTH (temporary)")
   ENV_DATA <- vector("list", 12)
   pdf(paste0(project_wd, "/output/", FOLDER_NAME, "/Available_predictors.pdf"))
   par(mfrow = c(4,2), oma = c(0,0,2,0))
@@ -322,6 +382,15 @@ run_init <- function(FOLDER_NAME = "test_run",
   CALL[["N_BOOTSTRAP"]] <- N_BOOTSTRAP
   CALL[["CUT"]] <- CUT
   CALL[["MODEL_4D"]] <- MODEL_4D
+  CALL[["DEPTH_LEVELS"]] <- DEPTH_LEVELS
+  CALL[["DEPTH_AS_PREDICTOR"]] <- DEPTH_AS_PREDICTOR
+  CALL[["DEPTH_BINS"]] <- DEPTH_BINS
+  CALL[["DEPTH_BIN_EDGES"]] <- DEPTH_BIN_EDGES
+  CALL[["DEPTH_THINNING"]] <- DEPTH_THINNING
+  CALL[["DEPTH_THINNING_N"]] <- DEPTH_THINNING_N
+  CALL[["CASE_WEIGHTS"]] <- CASE_WEIGHTS
+  CALL[["CASE_WEIGHTS_MAX"]] <- CASE_WEIGHTS_MAX
+  CALL[["FOLD_BLOCK_DEG"]] <- FOLD_BLOCK_DEG
   
   # --- 7. Wrap up and save
   # --- 7.1. Save file(s)

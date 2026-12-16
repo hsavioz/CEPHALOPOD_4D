@@ -108,6 +108,11 @@ source("./function/regrid_env.R")
 source("./function/memory_cleanup.R")
 source("./function/CEPHALOPOD_to_netcdf.R")
 
+# --- 4D functions (sourced only if present, created step by step)
+for(f in c("regrid_depth", "env4d", "depth_bins", "fold_groups", "weights_engines")){
+  if(file.exists(paste0("./function/", f, ".R"))) source(paste0("./function/", f, ".R"))
+}
+
 # --- Data specific parameters
 
 # --- Model specific parameters

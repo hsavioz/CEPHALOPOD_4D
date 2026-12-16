@@ -27,3 +27,5 @@ prototype/*
 output/*
 !output/.gitkeep
 run_script.sh
+tests/*
+function/target_transformation_yj_auto_shift.R
