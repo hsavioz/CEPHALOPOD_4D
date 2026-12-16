@@ -28,3 +28,15 @@ depth_weights <- function(BIN, WMAX = NULL) {
   w <- w / mean(w)
   return(w)
 }
+
+# --- 5. Outliers per depth bin: two-sided z-score, zeros kept, small bins skipped
+outlier_by_bin <- function(Y, BIN, N = 2.5, MIN_N = 10) {
+  y <- if (is.data.frame(Y)) Y[, 1] else Y
+  out <- unlist(lapply(split(seq_along(y), BIN), function(i) {
+    if (length(i) < MIN_N) return(NULL)
+    z <- (y[i] - mean(y[i])) / sd(y[i])
+    i[which(abs(z) > N)]
+  }))
+  
+  return(sort(unname(out)))
+}

@@ -31,7 +31,7 @@ DEPTH_THINNING <- FALSE
 DEPTH_THINNING_N <- 2
 CASE_WEIGHTS <- FALSE
 CASE_WEIGHTS_MAX <- NULL
-FOLD_BLOCK_DEG <- c(5, 5) # c(lon, lat)
+FOLD_BLOCK_DEG <- c(1, 1) # c(lon, lat)
 
 # --- 0.2. Toy data (generated at the first run)
 toy_dir <- paste0(getwd(), "/tests/toy_world")

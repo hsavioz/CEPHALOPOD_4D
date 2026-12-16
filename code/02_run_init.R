@@ -127,7 +127,7 @@ run_init <- function(FOLDER_NAME = "test_run",
                      DEPTH_THINNING_N = NULL,
                      CASE_WEIGHTS = FALSE,
                      CASE_WEIGHTS_MAX = NULL,
-                     FOLD_BLOCK_DEG = c(5, 5)){
+                     FOLD_BLOCK_DEG = c(1, 1)){
   
   # --- 0. Check the arguments
   # --- 0.1. Folds

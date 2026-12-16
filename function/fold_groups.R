@@ -1,7 +1,7 @@
 #' Spatial block folds balanced on sample count and depth bins
 #' @return list(fold = fold index per sample, block = block id per sample, counts = fold x bin counts)
 
-fold_groups <- function(LON, LAT, BIN = NULL, NFOLD = 3, BLOCK_DEG = c(5, 5)) {
+fold_groups <- function(LON, LAT, BIN = NULL, NFOLD = 3, BLOCK_DEG = c(1, 1)) {
   
   # --- 1. Block of each sample
   block <- paste(floor((LON + 180) / BLOCK_DEG[1]), floor((LAT + 90) / BLOCK_DEG[2]), sep = "_")

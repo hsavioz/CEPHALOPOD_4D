@@ -38,6 +38,9 @@ query_check <- function(FOLDER_NAME = NULL,
     Y <- QUERY$Y %>% as.data.frame()
   } # end if
   
+  # --- 1.5. Depth predictor, protected from the feature selection
+  DEPTH_KEEP <- if(CALL$MODEL_4D && CALL$DEPTH_AS_PREDICTOR) "depth" else NULL
+  
   # --- 2. Early return if the target has unique values (e.g., only 0)
   if(CALL$DATA_TYPE != "proportions"){
     if(length(unique(QUERY$Y$measurementvalue)) == 1){
@@ -52,7 +55,11 @@ query_check <- function(FOLDER_NAME = NULL,
     if(CALL$DATA_TYPE == "presence_only"){
       message("--- Cannot perform outlier analysis on presence - pseudo absence data ---")
     } else {
-      to_remove <- outlier_iqr_col(Y, n = 2.5) %>% as.vector()
+      if(CALL$MODEL_4D){
+        to_remove <- outlier_by_bin(Y, QUERY$S$depth_bin, N = 2.5)
+      } else {
+        to_remove <- outlier_iqr_col(Y, n = 2.5) %>% as.vector()
+      }
       if(length(to_remove > 0)){
         Y <- dplyr::slice(as.data.frame(Y), -to_remove) # we slice the transformed dataset as well for the plots
         QUERY$Y <- dplyr::slice(as.data.frame(QUERY$Y), -to_remove)
@@ -110,7 +117,10 @@ query_check <- function(FOLDER_NAME = NULL,
   }
   
   # --- 4.5.2. Do the update and clean memory
-  QUERY$SUBFOLDER_INFO$ENV_VAR <- univ_to_keep$varname
+  # Depth is a design variable, not a candidate predictor: it is always kept
+  if(!is.null(DEPTH_KEEP) && !DEPTH_KEEP %in% univ_to_keep$varname) message("FEATURE UNIVARIATE CHECK: depth fails the check but is kept (DEPTH_AS_PREDICTOR)")
+  QUERY$SUBFOLDER_INFO$ENV_VAR <- union(univ_to_keep$varname, DEPTH_KEEP)
+  cor_to_keep <- QUERY$SUBFOLDER_INFO$ENV_VAR # default when ENV_COR is NULL
   
   rm(univ_data, univ_to_remove)
   gc()
@@ -119,7 +129,7 @@ query_check <- function(FOLDER_NAME = NULL,
   # Removing correlated environmental variables to avoid correlated model features
   if(is.numeric(CALL$ENV_COR)){
     # --- 5.1. Opening environmental value at presence points
-    features <- QUERY$X[,QUERY$SUBFOLDER_INFO$ENV_VAR] # accounting for univariate check
+    features <- QUERY$X[, setdiff(QUERY$SUBFOLDER_INFO$ENV_VAR, DEPTH_KEEP)] # accounting for univariate check
     if(CALL$DATA_TYPE == "presence_only"){
       features <- features[which(QUERY$Y$measurementvalue != 0),]
     }
@@ -163,7 +173,8 @@ query_check <- function(FOLDER_NAME = NULL,
     abline(v = 1-CALL$ENV_COR, col = "darkorange")
     dev.off()
     
-    # --- 5.6. Update ENV_VAR
+    # --- 5.6. Update ENV_VAR (depth added back)
+    cor_to_keep <- union(cor_to_keep, DEPTH_KEEP)
     QUERY$SUBFOLDER_INFO$ENV_VAR <- cor_to_keep
   } # END if env_cor TRUE
   
@@ -181,6 +192,14 @@ query_check <- function(FOLDER_NAME = NULL,
       rfFuncs$selectSize <- function(...) pickSizeBest(...) # modify functions
       rfe_control <- rfeControl(functions=rfFuncs, 
                                 method="cv", number=5, rerank = FALSE) # assign to the RFE setup
+      # Grouped folds in 4D: same spatial blocks as the model folds
+      if(CALL$MODEL_4D){
+        grp <- fold_groups(LON = QUERY$S$decimallongitude, LAT = QUERY$S$decimallatitude, BIN = QUERY$S$depth_bin,
+                           NFOLD = CALL$NFOLD, BLOCK_DEG = CALL$FOLD_BLOCK_DEG)
+        rfe_control <- rfeControl(functions = rfFuncs, method = "cv", number = CALL$NFOLD, rerank = FALSE,
+                                  index = lapply(1:CALL$NFOLD, function(k) which(grp$fold != k)),
+                                  indexOut = lapply(1:CALL$NFOLD, function(k) which(grp$fold == k)))
+      }
       
       # --- 6.2. Run the RFE algorithm
       message(paste(Sys.time(), "--- RFE : Fitting the Recursive Feature Exclusion algorithm \n"))
@@ -205,8 +224,9 @@ query_check <- function(FOLDER_NAME = NULL,
         dplyr::select(var, Overall) %>%
         dplyr::mutate(var = forcats::fct_reorder(as.factor(var), Overall, .desc = TRUE))
   
-      # --- 6.5. Extract the selected environmental variables
+      # --- 6.5. Extract the selected environmental variables, keeping depth as well
       rfe_to_keep <- rfe_vip$var[1:id] %>% as.character()
+      rfe_to_keep <- union(rfe_to_keep, DEPTH_KEEP)
       message(paste("--- RFE : Selecting", rfe_to_keep, "\n"))
 
       # --- 6.6. Produce an information plot
@@ -216,7 +236,7 @@ query_check <- function(FOLDER_NAME = NULL,
       boxplot(rfe_vip$Overall ~ rfe_vip$var,
               main = paste("ENVIRONMENTAL PREDICTORS \n A-priori importance for ID:", SUBFOLDER_NAME),
               xlab = "", ylab = "", axes = FALSE, outline = FALSE, horizontal = TRUE,
-              col = c(rep("#1F867B", id), rep("gold", ncol(features)-id)), cex.main = 0.7, cex.lab = 0.7, cex.axis = 0.7)
+              col = c(rep("#1F867B", id), rep("gold", nlevels(rfe_vip$var)-id)), cex.main = 0.7, cex.lab = 0.7, cex.axis = 0.7)
       axis(side = 4, at = 1:length(levels(rfe_vip$var)), labels = levels(rfe_vip$var), las = 2, cex.axis = 0.6)
       axis(side = 1, at = c(seq(0, 15, 5), seq(0, 100, 20)), labels = c(seq(0, 15, 5), seq(0, 100, 20)), cex.axis = 0.7)
       title(xlab = "Estimated importance (%)", line = 2, cex.lab = 0.7)
@@ -226,7 +246,7 @@ query_check <- function(FOLDER_NAME = NULL,
       # --- Number of variables
       par(mar = c(6,3,2,15))
       plot(rfe_fit$results$RMSE, rfe_fit$results$Variables, pch = 21, cex = 2, cex.axis = 0.7, cex.main = 0.7, cex.lab = 0.7,
-           bg = c(rep("#1F867B", id), rep("gold", ncol(features)-id)), col = "black",
+           bg = c(rep("#1F867B", id), rep("gold", nlevels(rfe_vip$var)-id)), col = "black",
            main = paste("ENVIRONMENTAL PREDICTORS \n Optimal number for ID:", SUBFOLDER_NAME),
            ylab = "", xlab = "")
       axis(side = 4, at = 1:length(levels(rfe_vip$var)), labels = levels(rfe_vip$var), las = 2, cex.axis = 0.6)
@@ -250,32 +270,46 @@ displayed in yellow.", cex = 0.6, adj = 0)
 
   # --- 7. MESS analysis
   r_mess <- list()
-  for(m in 1:length(CALL$ENV_DATA)){
-    # --- 7.1. Load necessary data
-    features <- CALL$ENV_DATA[[m]] %>%
-      terra::subset(., QUERY$SUBFOLDER_INFO$ENV_VAR) # load selected ones
-    names(features) <- QUERY$SUBFOLDER_INFO$ENV_VAR # clean names
-
-    # --- 7.2. Compute the mess analysis
-    # --- 7.2.1. Load environmental samples data
+  
+  # --- 7.1. 4D: month x level, reference = all samples
+  if(CALL$MODEL_4D){
+    ENV_MESS <- setdiff(QUERY$SUBFOLDER_INFO$ENV_VAR, "depth")
     tmp <- QUERY$X %>% dplyr::select(all_of(QUERY$SUBFOLDER_INFO$ENV_VAR))
-
-    # --- 7.2.2. Remove the pseudo-absences from the analysis
-    # We should not consider them as true input data as they are user defined
-    if(CALL$DATA_TYPE == "presence_only"){
-      tmp <- tmp[which(QUERY$Y != 0),]
-    } # if pres remove pseudo abs
-
-    # --- 7.2.3. Analysis and cleanup
-    r_mess[[m]] <- predicts::mess(x = features, v = as.data.frame(tmp))
-    rm(tmp, features)
-    gc()
-
-  } # for m month
-
+    for(m in 1:length(CALL$ENV_DATA)){
+      for(z in CALL$DEPTH_LEVELS){
+        features <- env_slice(CALL$ENV_DATA[[m]], z, ENV_MESS, CALL$ENV_VAR_3D)
+        if(!is.null(DEPTH_KEEP)){ # constant depth layer, flags levels deeper than the deepest sample
+          features <- c(features, features[[1]] * 0 + z)
+          names(features) <- c(ENV_MESS, "depth")
+        }
+        r <- predicts::mess(x = features, v = as.data.frame(tmp[, names(features)]))
+        r <- terra::mask(r, sum(features)) # NA wherever any predictor is NA at this level
+        names(r) <- paste0("m", m, "@", z)
+        r_mess[[length(r_mess) + 1]] <- r
+        rm(features, r)
+      } # for z level
+      gc()
+    } # for m month
+    
+    # --- 7.2. 3D: monthly rasters
+  } else {
+    for(m in 1:length(CALL$ENV_DATA)){
+      features <- CALL$ENV_DATA[[m]] %>%
+        terra::subset(., QUERY$SUBFOLDER_INFO$ENV_VAR) # load selected ones
+      names(features) <- QUERY$SUBFOLDER_INFO$ENV_VAR # clean names
+      tmp <- QUERY$X %>% dplyr::select(all_of(QUERY$SUBFOLDER_INFO$ENV_VAR))
+      if(CALL$DATA_TYPE == "presence_only"){
+        tmp <- tmp[which(QUERY$Y != 0),]
+      } # if pres remove pseudo abs
+      r_mess[[m]] <- predicts::mess(x = features, v = as.data.frame(tmp))
+      rm(tmp, features)
+      gc()
+    } # for m month
+  }
+  
   # --- 7.3. Append to query
   QUERY$MESS <- terra::rast(r_mess)
-  QUERY$MESS <- terra::wrap(QUERY$MESS) # Ensure that we can save it in a RData file
+  QUERY$MESS <- terra::wrap(QUERY$MESS)
   
   # --- 8. Verification of feature pre-selection
   # --- 8.1. Initialize QC and necessary data
