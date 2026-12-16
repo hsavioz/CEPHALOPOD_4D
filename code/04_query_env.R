@@ -230,6 +230,35 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
     message("ENVIRONMENTAL THINNING: could not perform the environmental thinning as the specified features are not part of the inputs \n")
   }
   
+  # --- 7.3. Vertical bias correction (4D only)
+  if (CALL$MODEL_4D) {
+    
+    # --- 7.3.1. Depth bin of each sample
+    S$depth_bin <- depth_bin(S$depth, CALL$DEPTH_BIN_EDGES)
+    message("DEPTH BINS: samples per bin before thinning: ",
+            paste(names(table(S$depth_bin)), table(S$depth_bin), sep = ":", collapse = " "))
+    
+    # --- 7.3.2. Depth thinning (S, X, Y subset with the same rows)
+    if (CALL$DEPTH_THINNING) {
+      N <- CALL$DEPTH_THINNING_N
+      if (is.null(N)) N <- depth_thin_default(S$depth_bin)
+      keep <- depth_thin_keep(S$depth_bin, N)
+      S <- S[keep, ]
+      X <- X[keep, , drop = FALSE]
+      Y <- Y[keep, , drop = FALSE]
+      message("DEPTH THINNING: cap of ", N, " per bin, kept ", length(keep), " samples. After thinning: ",
+              paste(names(table(S$depth_bin)), table(S$depth_bin), sep = ":", collapse = " "))
+    }
+    
+    # --- 7.3.3. Case weights (computed once, after the thinning)
+    if (CALL$CASE_WEIGHTS) {
+      S$weight <- depth_weights(S$depth_bin, CALL$CASE_WEIGHTS_MAX)
+      message("CASE WEIGHTS: min ", signif(min(S$weight), 3), ", max ", signif(max(S$weight), 3), ", ratio ", signif(max(S$weight) / min(S$weight), 3))
+    } else {
+      S$weight <- 1
+    }
+  }
+  
   # --- 8. Filter out rare species (only for proportion data)
   if (CALL$DATA_TYPE == "proportions") {
     target_filter <- apply(Y, 2, function(x) sum(!is.na(x)))
