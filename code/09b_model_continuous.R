@@ -18,6 +18,7 @@ model_continuous <- function(CALL, QUERY){
   
   # --- 1.2. Get model list
   model_name <- CALL$MODEL_LIST
+  case_weights <- isTRUE(CALL$CASE_WEIGHTS)
   rm(CALL) # Remove CALL for memory use
   gc()
   
@@ -41,25 +42,43 @@ model_continuous <- function(CALL, QUERY){
       add_variables(outcomes = "measurementvalue", predictors = QUERY$SUBFOLDER_INFO$ENV_VAR) %>% 
       add_model(MODEL[[model_name[i]]][["model_spec"]], formula = formula)
     
+    # --- 2.2. Define workflow adapted to hyper parameter tuning
+    model_wf <- workflow() %>% 
+      add_variables(outcomes = "measurementvalue", predictors = QUERY$SUBFOLDER_INFO$ENV_VAR) %>% 
+      add_model(MODEL[[model_name[i]]][["model_spec"]], formula = formula)
+    
+    # --- 2.2.1. Case weights: native in the workflow, or weighted resample (RF, SVM)
+    model_wf <- weights_wf(model_wf, model_name[i], case_weights)
+    resamples <- weights_resamples(QUERY$FOLDS$resample_split, model_name[i], case_weights)
+    MODEL[[model_name[i]]][["weights"]] <- weights_mode(model_name[i], case_weights)
+    message("Case weights for ", model_name[i], ": ", MODEL[[model_name[i]]][["weights"]])
+    
     # --- 2.3. Run the model for each fold x (hyper parameter grid rows)
     # Runs hyper parameter tuning if a grid is present in the HP (e.g. no GLM tune)
     if(!is.null(MODEL[[model_name[i]]][["model_grid"]])){
       model_res <- model_wf %>% 
-        tune_grid(resamples = QUERY$FOLDS$resample_split,
+        tune_grid(resamples = resamples,
                   grid = MODEL[[model_name[i]]][["model_grid"]],
                   metrics = yardstick::metric_set(rmse),
-                  control = control_grid(verbose = TRUE, allow_par = FALSE))
+                  control = control_grid(verbose = TRUE, allow_par = FALSE, save_pred = case_weights))
     } else {
       model_res <- model_wf %>% 
-        fit_resamples(resamples = QUERY$FOLDS$resample_split,
+        fit_resamples(resamples = resamples,
                       control = control_resamples(verbose = TRUE, allow_par = FALSE))
     }
     
     # --- 2.4. Select best hyper parameter set
     # Based on RMSE values per model run (rsq does not work with 0's)
-    model_best <- model_res %>% select_best(metric = "rmse")
-    # Retrieve the corresponding RMSE as well 
-    MODEL[[model_name[i]]][["best_fit"]] <- model_res %>% show_best(metric = "rmse") %>% .[1,]
+    # With case weights: weighted (depth balanced) RMSE recomputed from the predictions
+    if(case_weights && !is.null(MODEL[[model_name[i]]][["model_grid"]])){
+      sel <- weights_select_best(model_res, resamples$splits[[1]]$data$weight)
+      model_best <- sel$best
+      MODEL[[model_name[i]]][["best_fit"]] <- sel$table[1,]
+    } else {
+      model_best <- model_res %>% select_best(metric = "rmse")
+      # Retrieve the corresponding RMSE as well 
+      MODEL[[model_name[i]]][["best_fit"]] <- model_res %>% show_best(metric = "rmse") %>% .[1,]
+    }
     
     # --- 2.5. Define final workflow
     final_wf <- model_wf %>% finalize_workflow(model_best)
@@ -67,7 +86,7 @@ model_continuous <- function(CALL, QUERY){
     # --- 2.6. Run the model on same cross validation splits
     # We have one fit per cross validation saved in a list, to be passed to further steps
     final_fit <- lapply(seq_along(QUERY$FOLDS$resample_folds), function(x){
-      out <- final_wf %>% last_fit(QUERY$FOLDS$resample_split$splits[[x]])
+      out <- final_wf %>% last_fit(resamples$splits[[x]])
       return(out)
     }) # loop over the same cross validation folds
     
