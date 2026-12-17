@@ -6,16 +6,19 @@
 #' =============================================================================
 
 
-save_outputs <- function(run_name) {
+save_outputs <- function(run_name,
+                         units = get0("target_unit", ifnotfound = ""),
+                         dir_out_base = "/net/sea/work/hsavioz/phd/cephalopod/output") {
   
   # --- 0. Configuration
   dir_ceph <- file.path(project_wd, "output", run_name)
-  dir_out <- file.path("/net/sea/work/hsavioz/phd/cephalopod/output", run_name)
+  dir_out <- file.path(dir_out_base, run_name)
   dir.create(dir_out, recursive=TRUE, showWarnings=FALSE)
   
   # --- 1. Load CALL
   call_file <- file.path(dir_ceph, "CALL.RData")
   load(call_file)
+  is_4d <- isTRUE(CALL$MODEL_4D)
   
   if (!identical(CALL$DATA_TYPE, "continuous")) {
     stop("save_outputs() currently supports only DATA_TYPE = 'continuous'.")
@@ -101,7 +104,7 @@ save_outputs <- function(run_name) {
       yhat_proj <- MODEL[[model]]$proj$y_hat
       fn_projyhat <- file.path(dir_md, "proj_yhat.nc")
       
-      if (isFALSE(CALL$MODEL_4D)) {
+      if (!is_4d) {
         # CEPHALOPOD 3D format: [cell, bootstrap, month]
         write_projection_netcdf(
           array_in = yhat_proj,
@@ -112,14 +115,15 @@ save_outputs <- function(run_name) {
           bootstrap = bootstrap,
           layer_depth_range = layer_depth_range,
           varname = "proj_yhat",
-          units = target_unit,
-          longname = paste("CEPHALOPOD", model, "2-D projection")
+          units = units,
+          longname = paste("CEPHALOPOD", model, "3-D projection")
         )
         
       } else {
         # CEPHALOPOD 4-D format: [cell, depth, bootstrap, month]
         # The depth coordinate must be provided by the 4-D projection pipeline.
         depth <- attr(yhat_proj, "depth")
+        if (is.null(depth)) depth <- CALL$DEPTH_LEVELS
         write_projection_netcdf(
           array_in = yhat_proj,
           fn_out = fn_projyhat,
@@ -129,7 +133,7 @@ save_outputs <- function(run_name) {
           month = month,
           bootstrap = bootstrap,
           varname = "proj_yhat",
-          units = units_target,
+          units = units,
           longname = paste("CEPHALOPOD", model, "4-D projection")
         )
       }
@@ -148,6 +152,14 @@ save_outputs <- function(run_name) {
       eval <- build_eval_table(MODEL=MODEL, QUERY=QUERY, CALL=CALL, model=model)
       fn_eval <- file.path(dir_md,"eval.feather")
       feather::write_feather(eval, fn_eval)
+      
+      # --- 7.4 4-D: metrics per depth bin, NSD per level, scalar metrics
+      if (is_4d) {
+        feather::write_feather(as.data.frame(eval_by_bin(eval$observed, eval$predicted, eval$depth_bin)), file.path(dir_md, "eval_by_bin.feather"))
+        feather::write_feather(as.data.frame(MODEL[[model]]$eval$NSD_LEVEL), file.path(dir_md, "nsd_level.feather"))
+        sc <- Filter(function(x) is.numeric(x) && length(x) == 1, MODEL[[model]]$eval)
+        if (length(sc) > 0) feather::write_feather(as.data.frame(sc), file.path(dir_md, "metrics.feather"))
+      }
     }
     
     
@@ -171,6 +183,11 @@ save_outputs <- function(run_name) {
       }
       
       yhat_ensemble <- Reduce(`+`, yhat_list) / length(yhat_list)
+      if (is_4d) {
+        depth_list <- lapply(yhat_list, attr, "depth")
+        if (!all(vapply(depth_list, identical, logical(1), depth_list[[1]]))) stop("The retained models do not share the same depth levels.")
+        attr(yhat_ensemble, "depth") <- depth_list[[1]]
+      }
       fn_projyhat <- file.path(dir_ens, "proj_yhat.nc")
       
       if (isFALSE(CALL$MODEL_4D)) {
@@ -202,7 +219,7 @@ save_outputs <- function(run_name) {
           month = month,
           bootstrap = bootstrap,
           varname = "proj_yhat",
-          units = units_target,
+          units = units,
           longname = "CEPHALOPOD ensemble 4-D projection"
         )
       }
@@ -221,6 +238,7 @@ save_outputs <- function(run_name) {
       # across the retained model predictions for the same CV fold and row.
       eval_ensemble <- build_ensemble_eval_table(MODEL=MODEL, QUERY=QUERY, CALL=CALL, models=models_to_save)
       feather::write_feather(eval_ensemble,file.path(dir_ens,"eval.feather"))
+      if (is_4d) feather::write_feather(as.data.frame(eval_by_bin(eval_ensemble$observed, eval_ensemble$predicted, eval_ensemble$depth_bin)), file.path(dir_ens, "eval_by_bin.feather"))
     }
     
   }
@@ -256,13 +274,18 @@ save_outputs <- function(run_name) {
     out
   }
   
-  tibble::tibble(
+  meta <- tibble::tibble(
     observation_id = seq_len(nrow(S)),
     longitude = to_num(S$decimallongitude, "decimallongitude"),
     latitude  = to_num(S$decimallatitude,  "decimallatitude"),
     depth     = if ("depth" %in% names(S)) to_num(S$depth, "depth", allow_multi = TRUE) else NA_real_,
     time      = if ("month" %in% names(S)) S$month else NA_real_
   )
+  if ("depth_bin" %in% names(S)) {
+    meta$depth_bin <- S$depth_bin
+    meta$weight <- as.numeric(S$weight)
+  }
+  meta
 }
 
 
@@ -322,7 +345,7 @@ save_outputs <- function(run_name) {
   
   eval %>%
     dplyr::mutate(residual = observed - predicted) %>%
-    dplyr::select(longitude, latitude, depth, time, observed, predicted, residual, fold)
+    dplyr::select(longitude, latitude, depth, time, observed, predicted, residual, fold, dplyr::any_of(c("depth_bin", "weight")))
 }
 
 

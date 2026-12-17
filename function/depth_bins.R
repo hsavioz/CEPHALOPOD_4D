@@ -69,3 +69,19 @@ eval_by_bin <- function(Y, Y_HAT, BIN, MIN_N = 10) {
   
   return(out)
 }
+
+# --- 8. Observed SD of the target in the depth bin of each level (fallback: overall SD)
+depth_obs_sd <- function(Y, BIN, LEVELS, EDGES, MIN_N = 10) {
+  
+  b <- depth_bin(LEVELS, EDGES)
+  s <- sapply(b, function(i) if (sum(BIN == i) >= MIN_N) sd(Y[BIN == i]) else sd(Y))
+  
+  return(s)
+}
+
+# --- 9. Mean bootstrap SD of one level; A = array cell x boot x month
+proj_nsd_level <- function(A) {
+  
+  return(mean(apply(A, c(1, 3), sd, na.rm = TRUE), na.rm = TRUE))
+}
+

@@ -202,7 +202,7 @@ write_projection_netcdf <- function(array_in,
     
     # --- 2.1 Restructure output array
     if (is.null(depth)) {
-      stop("A 3-D projection requires a 'depth' coordinate.")
+      stop("A 4-D projection requires a 'depth' coordinate.")
     }
     
     ncell <- d[1]
@@ -232,38 +232,6 @@ write_projection_netcdf <- function(array_in,
       stop("'lat' must be strictly increasing (south -> north).")
     }
     
-    # Output:
-    #   lon x lat x depth x month x bootstrap
-    out <- array(
-      NA_real_,
-      dim = c(nlon, nlat, ndepth, nmonth, nboot)
-    )
-    
-    for (b in seq_len(nboot)) {
-      for (m in seq_len(nmonth)) {
-        for (z in seq_len(ndepth)) {
-          
-          cell_values <- array_in[, z, b, m]
-          
-          # Reconstruct terra cell ordering:
-          #   [north -> south, west -> east]
-          # terra::values() is row-major, so the matrix must be filled
-          # row-by-row (byrow = TRUE) to correctly align each raster
-          # row with a matrix row.
-          
-          mat <- matrix(cell_values, nrow = nlat, ncol = nlon, byrow = TRUE)
-          
-          # Convert north -> south to south -> north.
-          mat <- mat[nrow(mat):1, , drop = FALSE]
-          
-          # Convert [lat, lon] -> [lon, lat].
-          out[, , z, m, b] <- t(mat)
-          
-        }
-      }
-    }
-    
-    
     # --- 2.2 Define NetCDF dimensions
     dim_lon <- ncdf4::ncdim_def(name="lon", units="degrees_east", vals=lon, longname="Longitude")
     dim_lat <- ncdf4::ncdim_def(name="lat", units="degrees_north", vals=lat, longname="Latitude")
@@ -273,11 +241,7 @@ write_projection_netcdf <- function(array_in,
     
     
     # --- 2.3. Define projection variable
-    # ncdf4 has a different internal storage convention from R arrays.
-    # We therefore define the NetCDF variable using the dimension order
-    # corresponding to the desired NetCDF representation.
-    # The actual spatial reconstruction above is independent of this
-    # R/NetCDF storage convention.
+    # chunks = one lon x lat slice, as written below
     var <- ncdf4::ncvar_def(
       name = varname,
       units = units,
@@ -285,20 +249,31 @@ write_projection_netcdf <- function(array_in,
       missval = -9999,
       longname = longname,
       prec = "double",
+      chunksizes = c(nlon, nlat, 1, 1, 1),
       compression = compression
     )
     
     
-    # --- 2.4. Create or open file and write projection
+    # --- 2.4. Create the file and write one lon x lat slice at a time
     nc <- ncdf4::nc_create(filename = fn_out, vars = var)
-    values_to_write <- out
-    values_to_write[is.na(values_to_write)] <- -9999
-    ncdf4::ncvar_put(nc, var, values_to_write)
+    for (b in seq_len(nboot)) {
+      for (m in seq_len(nmonth)) {
+        for (z in seq_len(ndepth)) {
+          # terra cell order (north -> south, west -> east) -> [lon, lat south -> north]
+          mat <- matrix(array_in[, z, b, m], nrow = nlat, ncol = nlon, byrow = TRUE)
+          mat <- t(mat[nlat:1, , drop = FALSE])
+          mat[is.na(mat)] <- -9999
+          ncdf4::ncvar_put(nc, var, mat, start = c(1, 1, z, m, b), count = c(nlon, nlat, 1, 1, 1))
+        }
+      }
+    }
     
     
     # --- 2.5. Metadata
     ncdf4::ncatt_put(nc, 0, "Conventions", "CF-1.10")
     ncdf4::ncatt_put(nc, 0, "projection_dimensions", "lon, lat, depth, month, bootstrap")
+    ncdf4::ncatt_put(nc, "depth", "positive", "down")
+    ncdf4::ncatt_put(nc, "depth", "axis", "Z")
     ncdf4::nc_close(nc)
     
     

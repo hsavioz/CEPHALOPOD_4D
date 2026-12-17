@@ -90,3 +90,18 @@ env_interp <- function(V, DEPTH, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS){
   }
   return(X)
 }
+
+# --- 8. Predictions of a list of fitted models on one level of one month
+# Valid cells = all selected predictors valid at this level (2D variables mask every level)
+env_predict_level <- function(R, Z, VARS, VARS_3D, FITS, DEPTH_AS_PREDICTOR){
+  
+  v <- terra::values(env_slice(R, Z, VARS, VARS_3D), dataframe = TRUE)
+  ok <- which(stats::complete.cases(v))
+  d <- v[ok, , drop = FALSE]
+  if(DEPTH_AS_PREDICTOR) d$depth <- Z
+  
+  pred <- vapply(FITS, function(f) predict(f, d)$.pred, numeric(nrow(d)))
+  
+  return(list(ok = ok, pred = matrix(pred, nrow = nrow(d))))
+}
+
