@@ -19,7 +19,6 @@ eval_continuous <- function(CALL,
     
     # --- 1.1. Load final model data
     # Loop over the cross validation runs
-    
     model_data <- lapply(1:(length(MODEL[[i]][["final_fit"]])), function(x){
       # Extract and collect final predictions
       final_fit <- MODEL[[i]][["final_fit"]][[x]] %>%
@@ -28,6 +27,9 @@ eval_continuous <- function(CALL,
       # Create a data frame for y (obs) and y_hat (predicted)
       df <- data.frame(y = final_fit$measurementvalue, 
                        y_hat = final_fit$.pred)
+      
+      # 4D: depth bin of each predicted row (the data of the split holds S)
+      if(CALL$MODEL_4D) df$depth_bin <- MODEL[[i]][["final_fit"]][[x]]$splits[[1]]$data$depth_bin[final_fit$.row]
       return(df)
     }) %>% bind_rows()
     
@@ -36,6 +38,16 @@ eval_continuous <- function(CALL,
     MODEL[[i]][["eval"]][["R2"]] <- yardstick::rsq(data = df, truth, estimate ) %>%
       .$.estimate %>%
       round(3)
+    
+    # --- 1.2.1. 4D: depth-balanced metrics (weight 1/n per depth bin) and metrics per bin
+    if(CALL$MODEL_4D){
+      w <- depth_weights(model_data$depth_bin)
+      MODEL[[i]][["eval"]][["R2_BAL"]] <- round(r2_weighted(model_data$y, model_data$y_hat, w), 3)
+      MODEL[[i]][["eval"]][["RMSE_BAL"]] <- sqrt(weighted.mean((model_data$y_hat - model_data$y)^2, w))
+      by_bin <- eval_by_bin(model_data$y, model_data$y_hat, model_data$depth_bin)
+      by_bin$depth <- (CALL$DEPTH_BIN_EDGES[by_bin$depth_bin] + CALL$DEPTH_BIN_EDGES[by_bin$depth_bin + 1]) / 2
+      MODEL[[i]][["eval"]][["BY_BIN"]] <- by_bin
+    }
     
     # --- 1.3. Memory cleanup after each iteration
     rm(model_data, df)
@@ -62,6 +74,12 @@ eval_continuous <- function(CALL,
       # --- 2.2.1. Extract related target and feature
       # Model and cross-validation specific
       id <- QUERY[["FOLDS"]][["resample_split"]][["splits"]][[x]][["in_id"]]
+      
+      # 4D: balance the rows over depth bins (draw with probability 1/n of their bin)
+      if(CALL$MODEL_4D){
+        db <- QUERY[["FOLDS"]][["resample_split"]][["splits"]][[x]]$data$depth_bin
+        id <- sample(id, length(id), replace = TRUE, prob = depth_weights(db[id]))
+      }
       
       features_x <- QUERY[["FOLDS"]][["resample_split"]][["splits"]][[x]]$data[id,] %>%
         dplyr::select(all_of(QUERY$SUBFOLDER_INFO$ENV_VAR))
@@ -127,10 +145,11 @@ eval_continuous <- function(CALL,
 
   # --- 3. Removing low quality algorithms
   for(i in MODEL$MODEL_LIST){
-    # --- 3.1. Based on model performance
-    if(MODEL[[i]][["eval"]][["R2"]] < 0.25 | is.na(MODEL[[i]][["eval"]][["R2"]])){
+    # --- 3.1. Based on model performance (depth-balanced R2 in 4D)
+    r2_qc <- if(CALL$MODEL_4D) MODEL[[i]][["eval"]][["R2_BAL"]] else MODEL[[i]][["eval"]][["R2"]]
+    if(r2_qc < 0.25 | is.na(r2_qc)){
       MODEL$MODEL_LIST <- MODEL$MODEL_LIST[MODEL$MODEL_LIST != i]
-      message(paste("--- EVAL : discarded", i, "due to R2 =", MODEL[[i]][["eval"]][["R2"]], "< 0.25 \n"))
+      message(paste("--- EVAL : discarded", i, "due to", ifelse(CALL$MODEL_4D, "R2_BAL", "R2"), "=", r2_qc, "< 0.25 \n"))
     }
 
     # --- 3.2. Based on cumulative variable importance
@@ -170,6 +189,12 @@ eval_continuous <- function(CALL,
                                                       x <- MODEL[[x]]$eval$R2
                                                     }) %>%
       unlist() %>% mean()
+    
+    if(CALL$MODEL_4D) MODEL[["ENSEMBLE"]][["eval"]][["R2_BAL"]] <- lapply(MODEL$MODEL_LIST, 
+                                                                          FUN = function(x){
+                                                                            x <- MODEL[[x]]$eval$R2_BAL
+                                                                          }) %>% 
+        unlist() %>% mean()
 
     # --- 5.2. Ensemble cumulative VIP
     MODEL[["ENSEMBLE"]][["eval"]][["CUM_VIP"]] <- var_imp[["ENSEMBLE"]][["Percent"]]  %>%
@@ -200,7 +225,7 @@ eval_continuous <- function(CALL,
 
   # --- 6.3. Plot algorithm level and ensemble variable importance
   if(!is.null(plot_display)){
-    # --- 6.1. Graphical specification
+    # --- 6.3.0. Graphical specification
     pdf(PDF_PATH)
     par(mfrow = c(3,1), mar = c(6,2,3,20))
     # --- 6.3.1. Algorithm level plot
@@ -213,7 +238,7 @@ eval_continuous <- function(CALL,
       tmp <- var_imp[[i]][["Percent"]]
       boxplot(tmp$value ~ tmp$variable, axes = FALSE, horizontal = TRUE,
               main = paste("PREDICTOR IMPORTANCE (", i, ")"),
-              sub = paste("Predictive performance (R2) =", round(MODEL[[i]]$eval$R2, 2), "; Cumulated var. importance (%; top 3) =", round(MODEL[[i]]$eval$CUM_VIP, 0)),
+              sub = paste("Predictive performance (R2) =", round(MODEL[[i]]$eval$R2, 2), "; Cumulated var. importance (%; top 3) =", round(MODEL[[i]]$eval$CUM_VIP, 0), if(CALL$MODEL_4D) paste("; depth-balanced R2 =", round(MODEL[[i]]$eval$R2_BAL, 2))),
               col = pal, ylab = "", xlab = "Variable importance (%)")
       axis(side = 4, at = 1:ncol(features), labels = levels(tmp$variable), las = 2, cex.axis = 0.6)
       axis(side = 1, at = seq(0, 100, 10), labels = seq(0, 100, 10))
@@ -227,7 +252,7 @@ eval_continuous <- function(CALL,
       tmp <- var_imp[["ENSEMBLE"]][["Percent"]]
       boxplot(tmp$value ~ tmp$variable, axes = FALSE, horizontal = TRUE,
               main = "PREDICTOR IMPORTANCE ( Ensemble )",
-              sub = paste("Predictive performance (R2) =", round(MODEL[["ENSEMBLE"]]$eval$R2, 2), "; Cumulated var. importance (%; top 3) =", round(MODEL[["ENSEMBLE"]]$eval$CUM_VIP, 0)),
+              sub = paste("Predictive performance (R2) =", round(MODEL[["ENSEMBLE"]]$eval$R2, 2), "; Cumulated var. importance (%; top 3) =", round(MODEL[["ENSEMBLE"]]$eval$CUM_VIP, 0), if(CALL$MODEL_4D) paste("; depth-balanced R2 =", round(MODEL[["ENSEMBLE"]]$eval$R2_BAL, 2))),
               col = "gray50", ylab = "", xlab = "Variable importance (%)")
       axis(side = 4, at = 1:ncol(features), labels = levels(tmp$variable), las = 2, cex.axis = 0.6)
       axis(side = 1, at = seq(0, 100, 10), labels = seq(0, 100, 10))

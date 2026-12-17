@@ -53,7 +53,7 @@ weights_mode <- function(MODEL_NAME, CASE_WEIGHTS){
 weights_select_best <- function(RES, W, OUTCOME = "measurementvalue"){
   
   pr <- tune::collect_predictions(RES)
-  pr$w <- W[pr$.row]
+  pr$w <- as.numeric(W[pr$.row])
   pr$err2 <- (pr$.pred - pr[[OUTCOME]])^2
   
   # --- 5.1. Weighted RMSE per configuration and fold, then mean over folds

@@ -40,3 +40,32 @@ outlier_by_bin <- function(Y, BIN, N = 2.5, MIN_N = 10) {
   
   return(sort(unname(out)))
 }
+
+# --- 6. Weighted squared correlation (depth-balanced R2)
+r2_weighted <- function(Y, Y_HAT, W) {
+  
+  w <- W / sum(W)
+  y0 <- Y - sum(w * Y)
+  h0 <- Y_HAT - sum(w * Y_HAT)
+  
+  return(sum(w * y0 * h0)^2 / (sum(w * y0^2) * sum(w * h0^2)))
+}
+
+# --- 7. Metrics per depth bin (one row per bin); r2 is NA for small or constant bins
+eval_by_bin <- function(Y, Y_HAT, BIN, MIN_N = 10) {
+  
+  d <- data.frame(y = Y, y_hat = Y_HAT, bin = BIN)
+  
+  out <- lapply(split(d, d$bin), function(x) {
+    ok <- nrow(x) >= MIN_N && sd(x$y) > 0 && sd(x$y_hat) > 0
+    data.frame(depth_bin = x$bin[1], n = nrow(x),
+               rmse = sqrt(mean((x$y_hat - x$y)^2)),
+               bias = mean(x$y_hat - x$y),
+               r2 = if (ok) cor(x$y, x$y_hat)^2 else NA_real_)
+  })
+  
+  out <- do.call(rbind, out)
+  rownames(out) <- NULL
+  
+  return(out)
+}

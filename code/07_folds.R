@@ -42,8 +42,8 @@ folds <- function(FOLDER_NAME = NULL,
   # --- 2. Define cross-validation split
   # We use the same for both hyper parameter tuning and model evaluation
   
-  # --- 2.1. Re-assemble all query tables
-  tmp <- cbind(Y, QUERY$X, QUERY$S)
+  # --- 2.1. Re-assemble all query tables (S columns already in X, e.g. depth, are not duplicated)
+  tmp <- cbind(Y, QUERY$X, QUERY$S[, setdiff(colnames(QUERY$S), colnames(QUERY$X)), drop = FALSE])
   
   # --- 2.2. Parameter check
   if(!CALL$FOLD_METHOD %in% c("kfold", "lon", "profile")){

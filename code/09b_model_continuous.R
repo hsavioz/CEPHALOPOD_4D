@@ -71,7 +71,7 @@ model_continuous <- function(CALL, QUERY){
     # Based on RMSE values per model run (rsq does not work with 0's)
     # With case weights: weighted (depth balanced) RMSE recomputed from the predictions
     if(case_weights && !is.null(MODEL[[model_name[i]]][["model_grid"]])){
-      sel <- weights_select_best(model_res, resamples$splits[[1]]$data$weight)
+      sel <- weights_select_best(model_res, as.numeric(resamples$splits[[1]]$data$weight))
       model_best <- sel$best
       MODEL[[model_name[i]]][["best_fit"]] <- sel$table[1,]
     } else {
