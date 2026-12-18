@@ -39,6 +39,15 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
   } else {
     features_name <- names(CALL$ENV_DATA[[1]])
   }
+  
+  # --- 1.4. 4D: keep the original observations
+  if(CALL$MODEL_4D){
+    QUERY[["OBS_ORIGINAL"]] <- data.frame(decimallongitude = as.numeric(QUERY$S$decimallongitude),
+                                          decimallatitude = as.numeric(QUERY$S$decimallatitude),
+                                          depth = suppressWarnings(as.numeric(QUERY$S$depth)),
+                                          month = suppressWarnings(as.numeric(QUERY$S$month)),
+                                          value = QUERY$Y$measurementvalue)
+  }
 
   # --- 2. Re-grid sample to raster resolution and filter invalid rows
   res <- terra::res(CALL$ENV_DATA[[1]])[1]  # Resolution of raster
@@ -237,6 +246,7 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
     S$depth_bin <- depth_bin(S$depth, CALL$DEPTH_BIN_EDGES)
     message("DEPTH BINS: samples per bin before thinning: ",
             paste(names(table(S$depth_bin)), table(S$depth_bin), sep = ":", collapse = " "))
+    QUERY[["DEPTH_PRE"]] <- as.numeric(S$depth) # grouped samples before the depth thinning
     
     # --- 7.3.2. Depth thinning (S, X, Y subset with the same rows)
     if (CALL$DEPTH_THINNING) {

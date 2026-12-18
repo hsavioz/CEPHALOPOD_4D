@@ -55,9 +55,14 @@ qc_recommandations <- function(QUERY, MODEL,
   
   # --- 2.2. Fill up
   for(m in m_names){
-    tmp <- MODEL[[m]][["eval"]] %>% unlist()
-    id <- names(tmp) %>% grep(pattern = "CBI|R2|CUM_VIP|NSD") # get the right model QC
-    tmp <- tmp[id]
+    ev <- MODEL[[m]][["eval"]]
+    if ("R2_BAL" %in% names(ev)) {
+      # 4D: depth-balanced R2 for the traffic light
+      tmp <- unlist(ev[c("R2_BAL", "CUM_VIP", "NSD")])
+    } else {
+      tmp <- unlist(ev)
+      tmp <- tmp[grep(pattern = "CBI|R2|CUM_VIP|NSD", names(tmp))]
+    }
     qc_matrix[m,1] <- QUERY$eval$PRE_VIP # fill the query QC
     while(length(tmp) < 3){tmp <- c(tmp, NA)} # to add missing QC due to early discard
     qc_matrix[m,2:4] <- tmp # fill the model QC

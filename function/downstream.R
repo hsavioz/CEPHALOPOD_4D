@@ -86,11 +86,9 @@ save_outputs <- function(run_name,
     
     
     # --- 6. Models to save
-    models_to_save <- CALL$MODEL_LIST
-    
     # MODEL_LIST can have been reduced during the QC steps. Only models that
     # actually survived QC should therefore be exported.
-    models_to_save <- models_to_save[models_to_save %in% names(MODEL)]
+    models_to_save <- MODEL$MODEL_LIST[MODEL$MODEL_LIST %in% names(MODEL)]
     
     
     # --- 7. Save individual models

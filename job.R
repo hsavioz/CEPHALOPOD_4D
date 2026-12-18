@@ -172,6 +172,12 @@ mcmapply(FUN = standard_maps,
 #          SUBFOLDER_NAME = subfolder_list,
 #          mc.cores = min(length(subfolder_list), MAX_CLUSTERS), USE.NAMES = FALSE, mc.preschedule = FALSE)
 
+# --- 12.3. Depth diagnostics (4D only)
+mcmapply(FUN = depth_diagnostics,
+         FOLDER_NAME = run_name,
+         SUBFOLDER_NAME = subfolder_list,
+         mc.cores = min(length(subfolder_list), MAX_CLUSTERS), USE.NAMES = FALSE, mc.preschedule = FALSE)
+
 # --- 12.4 User synthesis
 user_synthesis(FOLDER_NAME = run_name)
 

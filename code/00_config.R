@@ -107,11 +107,13 @@ source("./function/get_cell_neighbors.R")
 source("./function/regrid_env.R")
 source("./function/memory_cleanup.R")
 source("./function/CEPHALOPOD_to_netcdf.R")
-
-# --- 4D functions (sourced only if present, created step by step)
-for(f in c("regrid_depth", "env4d", "depth_bins", "fold_groups", "weights_engines")){
-  if(file.exists(paste0("./function/", f, ".R"))) source(paste0("./function/", f, ".R"))
-}
+# functions for 4D pipeline
+source("./function/regrid_depth.R")
+source("./function/env4d.R")
+source("./function/depth_bins.R")
+source("./function/fold_groups.R")
+source("./function/weights_engines.R")
+source("./function/diag_depth.R")
 
 # --- Data specific parameters
 

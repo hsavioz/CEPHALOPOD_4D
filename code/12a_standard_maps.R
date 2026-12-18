@@ -8,7 +8,7 @@
 #' @return plots mean and uncertainty maps per model or ensemble
 
 standard_maps <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL,
-                          MONTH = list(c(10,11,12,1,2,3), 4:9)){
+                          MONTH = list(c(10,11,12,1,2,3), 4:9), DEPTH_MAP = NULL){
 
   # --- 1. Initialize function
   set.seed(123)  # Set seed for reproducibility
@@ -51,6 +51,22 @@ standard_maps <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL,
   land <- r0
   land[is.na(land)] <- 9999
   land[land != 9999] <- NA
+  
+  # --- 1.8. 4D: levels to map (nearest level to each depth in DEPTH_MAP; default up to 4 levels)
+  if(CALL$MODEL_4D){
+    z_idx <- if(is.null(DEPTH_MAP)) unique(round(seq(1, length(CALL$DEPTH_LEVELS), length.out = min(4, length(CALL$DEPTH_LEVELS))))) else unique(sapply(DEPTH_MAP, function(z) which.min(abs(CALL$DEPTH_LEVELS - z))))
+  } else {
+    z_idx <- 1 # single pass
+  }
+  
+  # --- 1.9. 4D: colour scale per level (0.95 quantile of |mean| over bootstraps and months, all algorithms)
+  if(CALL$MODEL_4D & CALL$DATA_TYPE == "continuous"){
+    plot_scale_z <- rep(NA_real_, length(CALL$DEPTH_LEVELS))
+    for(zi in z_idx){
+      plot_scale_z[zi] <- lapply(loop_over, function(i) rowMeans(MODEL[[i]][["proj"]][["y_hat"]][, zi, , ], dims = 1, na.rm = TRUE)) %>%
+        unlist() %>% abs() %>% quantile(0.95, na.rm = TRUE)
+    }
+  }
 
   # --- 2. Plot the quality checks
   # --- 2.1. Compute the recommendation table
@@ -84,7 +100,7 @@ standard_maps <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL,
   plot.new()
   
   # --- 3.1.1. Extract the plot true scale (average max across bootstrap).
-  if(CALL$DATA_TYPE == "continuous"){
+  if(CALL$DATA_TYPE == "continuous" & !CALL$MODEL_4D){
     plot_scale <- lapply(loop_over, FUN = function(z){
       z = MODEL[[z]]$proj$y_hat %>% apply(1, function(x)(x = mean(x, na.rm = TRUE)))
     }) %>%
@@ -115,117 +131,128 @@ standard_maps <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL,
   # --- 3.3. MESS x SD 2D color scale
   par(mar = c(5,5,3,2), xpd = FALSE)
   bivar_pal <- colmat(nbreaks = 100)
-  colmat_plot(bivar_pal, xlab = "Standard deviation", ylab = "MESS value")
+  colmat_plot(bivar_pal, xlab = "Standard deviation (fraction of level scale)", ylab = "MESS value")
   axis(side = 1, at = c(0, 0.2, 0.4, 0.6, 0.8, 1), labels = round(seq(0, 1 * plot_scale*0.5, length.out = 6), 2))
   axis(side = 2, at = c(0, 0.2, 0.4, 0.6, 0.8, 1), labels = c(0, -20, -40, -60, -80, -100), las = 2)
   par(mar = c(4,2.5,3,1))
 
   # --- 4. Build model-level outputs
   for(i in loop_over){
-    # --- 4.1. Compute the different layers
-    # --- 4.1.1. Extract projection data for the iteration
-    if(CALL$DATA_TYPE == "proportions"){val_raw <- MODEL[["MBTR"]][["proj"]][["y_hat"]][,,i,]
-    }else{val_raw <- MODEL[[i]][["proj"]][["y_hat"]]}
-
-    # --- 4.2. Loop over month for maps
-    for(j in seq_along(MONTH)){
-      
-      # --- 4.2.1. Mean value
-      # keep native units, clip symmetrically
-      val <- apply(val_raw[,,MONTH[[j]]], 1, function(x)(x = mean(x, na.rm = TRUE)))
-      r_m <- terra::rast(r0, vals = val)
-      r_m[r_m >  plot_scale] <-  plot_scale
-      r_m[r_m < -plot_scale] <- -plot_scale
-
-      # --- 4.2.2. Coefficient of variation
-      # Computes mean SD across bootstrap and than average across month
-      if(length(MONTH[[j]]) > 1){
-        val <- apply(val_raw[,,MONTH[[j]]], c(1,3), function(x)(x = sd(x, na.rm = TRUE))) %>%
-          apply(1, function(x)(x = mean(x, na.rm = TRUE)))
-      } else {
-        val <- apply(val_raw[,,MONTH[[j]]], 1, function(x)(x = sd(x, na.rm = TRUE)))
-      }
-
-      r_sd <- terra::rast(r0, vals = val)
-      r_sd[r_sd > plot_scale*25] <- plot_scale*25
-      r_sd[r_sd <= 0] <- 1e-10 # to avoid dealing with true 0 in the plots / its just visual
-
-      # --- 4.2.3. MESS
-      r_mess <- QUERY$MESS[[MONTH[[j]]]]*-1
-      if(nlyr(r_mess) > 1){r_mess <- app(r_mess, mean, na.rm = TRUE)}
-      r_mess[r_mess<0] <- 1e-10 # to avoid dealing with true 0 in the plots / its just visual
-      r_mess[r_mess>100] <- 100 # cut the distribution tail for the colorbar
-
-      # --- 4.3. Plot the corresponding maps
-      # --- 4.3.1. Plot the projection map
-      if(CALL$DATA_TYPE == "proportions"){
-        # Proportions
-        tmp <- which(QUERY$annotations$worms_id == colnames(QUERY$Y)[i])
-        plot(r_m, col = hsi_pal,
-             legend=FALSE, cex.main = 1,
-             main = paste("Projection for", QUERY$annotations$scientificname[tmp], "\n Month:", paste(MONTH[[j]], collapse = ",")))
-        mtext(text = paste("Predictive performance (", names(MODEL[["MBTR"]][["eval"]])[1], ") =", MODEL[["MBTR"]][["eval"]][[1]],
-                           "\n Colorbar scale:", format(round(terra::minmax(r_m)[2], 5), scientific = TRUE)),
-              side = 1, line = 3, cex = 0.6)
-      } else {
-        # continuous values
-        #plot(r_m, col = hsi_pal[max(1, floor(terra::minmax(r_m)[1]*100)):min(100, ceiling(terra::minmax(r_m)[2]*100))],
-        #     legend=FALSE, cex.main = 1,
-        #     main = paste("Projection (", i, ") \n Month:", paste(MONTH[[j]], collapse = ",")))
-        plot(r_m, col = div_pal,
-             breaks = seq(-plot_scale, plot_scale, length.out = length(div_pal)+1),
-             legend = FALSE, cex.main = 1,
-             main = paste("Projection (", i, ") \n Month:", paste(MONTH[[j]], collapse = ",")))
-        mtext(text = paste("Predictive performance (", names(MODEL[[i]][["eval"]])[1], ") =", MODEL[[i]][["eval"]][[1]]),
-              side = 1, line = 2, cex = 0.7)
-      }
-
-      # Land mask
-      plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
-      box("figure", col="black", lwd = 1)
-
-      # --- 4.3.2. Plot the observations
-      # --- 4.3.2.1. Top biomass quartile as contour
-      plot(r_m > quantile(terra::values(r_m), 0.75, na.rm = TRUE), col = c("white","gray80"), legend=FALSE, main = "Observations")
-      # --- 4.3.2.2. Land mask
-      plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
-      box("figure", col="black", lwd = 1)
-      # --- 4.3.2.3. Observations location (keep all finite values including negative values)
-      if(CALL$DATA_TYPE == "proportions"){tmp <- QUERY$S
-      } else {tmp <- QUERY$S[!is.na(QUERY$Y$measurementvalue), ]}
-      # --- 4.3.2.4. Observation colors
-      if(CALL$DATA_TYPE == "continuous"){
-        #points(tmp$decimallongitude, tmp$decimallatitude,
-        #       col = col_numeric("inferno", domain = range(0:plot_scale, na.rm = TRUE), alpha = 0.2, na.color = hsi_pal[100])(QUERY$Y$measurementvalue), pch = 20, cex = 0.6)
-        points(tmp$decimallongitude, tmp$decimallatitude,
-               col = col_numeric(diverging_pal(100), domain = c(-plot_scale, plot_scale), alpha = 0.2, na.color = div_pal[length(div_pal)])(QUERY$Y$measurementvalue), pch = 20, cex = 0.6)
-      } else if(CALL$DATA_TYPE == "proportions") {
-        points(tmp$decimallongitude, tmp$decimallatitude,
-               col = col_numeric("inferno", domain = range(QUERY$Y[,i], na.rm = TRUE), alpha = 0.2)(QUERY$Y[,i]), pch = 20, cex = 0.6)
-      } else {
-        points(tmp$decimallongitude, tmp$decimallatitude,
-               col = "black", pch = 20, cex = 0.6)
-      }
-
-      # --- 4.3.3. Plot the uncertainties
-      # Land mask
-      plot(land, col = "antiquewhite4", legend=FALSE, main = "Uncertainties")
-      box("figure", col="black", lwd = 1)
-      # SD x MESS plot
-      r <- bivar_map(rasterx = r_sd, rastery = r_mess, colormatrix = bivar_pal,
-                     cutx = seq(0,max(terra::values(r_sd), na.rm = TRUE), length.out = 101), cuty = 0:100)
-      plot(r[[1]], col = r[[2]], legend=FALSE, add = TRUE)
-      # Subtitle display of NSD
-      if(CALL$DATA_TYPE == "proportions"){
-        mtext(text = paste("Projection uncertainty (", names(MODEL[["MBTR"]][["eval"]])[3], ") =", round(MODEL[["MBTR"]][["eval"]][[3]],2)),
-              side = 1, line = 2, cex = 0.7)
-      } else {
-        mtext(text = paste("Projection uncertainty (", names(MODEL[[i]][["eval"]])[3], ") =", round(MODEL[[i]][["eval"]][[3]],2)),
-              side = 1, line = 2, cex = 0.7)
-      }
-
-
-    } # End m month loop
+    for(zi in z_idx){
+      # --- 4.1. Compute the different layers
+      # --- 4.1.1. Extract projection data for the iteration
+      if(CALL$DATA_TYPE == "proportions"){val_raw <- MODEL[["MBTR"]][["proj"]][["y_hat"]][,,i,]
+      }else{val_raw <- MODEL[[i]][["proj"]][["y_hat"]]}
+      # --- 4.1.2. (after val_raw is read) 4D: one level -> [cell, boot, month]
+      if(CALL$MODEL_4D) val_raw <- val_raw[, zi, , ]
+      ps <- if(CALL$MODEL_4D) plot_scale_z[zi] else plot_scale
+      ttl_z <- if(CALL$MODEL_4D) paste0("\n Depth: ", CALL$DEPTH_LEVELS[zi], " m (scale +-", signif(ps, 2), ")") else ""
+      perf_name <- if(CALL$MODEL_4D) "R2_BAL" else names(MODEL[[i]][["eval"]])[1]
+  
+      # --- 4.2. Loop over month for maps
+      for(j in seq_along(MONTH)){
+        
+        # --- 4.2.1. Mean value
+        # keep native units, clip symmetrically
+        val <- apply(val_raw[,,MONTH[[j]]], 1, function(x)(x = mean(x, na.rm = TRUE)))
+        r_m <- terra::rast(r0, vals = val)
+        r_m[r_m >  ps] <-  ps
+        r_m[r_m < -ps] <- -ps
+  
+        # --- 4.2.2. Coefficient of variation
+        # Computes mean SD across bootstrap and than average across month
+        if(length(MONTH[[j]]) > 1){
+          val <- apply(val_raw[,,MONTH[[j]]], c(1,3), function(x)(x = sd(x, na.rm = TRUE))) %>%
+            apply(1, function(x)(x = mean(x, na.rm = TRUE)))
+        } else {
+          val <- apply(val_raw[,,MONTH[[j]]], 1, function(x)(x = sd(x, na.rm = TRUE)))
+        }
+  
+        r_sd <- terra::rast(r0, vals = val)
+        r_sd[r_sd > ps*25] <- ps*25
+        r_sd[r_sd <= 0] <- 1e-10 # to avoid dealing with true 0 in the plots / its just visual
+  
+        # --- 4.2.3. MESS
+        if(CALL$MODEL_4D){
+          r_mess <- QUERY$MESS[[paste0("m", MONTH[[j]], "@", CALL$DEPTH_LEVELS[zi])]]*-1
+        } else {
+          r_mess <- QUERY$MESS[[MONTH[[j]]]]*-1
+        }
+        if(nlyr(r_mess) > 1){r_mess <- app(r_mess, mean, na.rm = TRUE)}
+        r_mess[r_mess<0] <- 1e-10 # to avoid dealing with true 0 in the plots / its just visual
+        r_mess[r_mess>100] <- 100 # cut the distribution tail for the colorbar
+  
+        # --- 4.3. Plot the corresponding maps
+        # --- 4.3.1. Plot the projection map
+        if(CALL$DATA_TYPE == "proportions"){
+          # Proportions
+          tmp <- which(QUERY$annotations$worms_id == colnames(QUERY$Y)[i])
+          plot(r_m, col = hsi_pal,
+               legend=FALSE, cex.main = 1,
+               main = paste("Projection for", QUERY$annotations$scientificname[tmp], "\n Month:", paste(MONTH[[j]], collapse = ",")))
+          mtext(text = paste("Predictive performance (", names(MODEL[["MBTR"]][["eval"]])[1], ") =", MODEL[["MBTR"]][["eval"]][[1]],
+                             "\n Colorbar scale:", format(round(terra::minmax(r_m)[2], 5), scientific = TRUE)),
+                side = 1, line = 3, cex = 0.6)
+        } else {
+          # continuous values
+          #plot(r_m, col = hsi_pal[max(1, floor(terra::minmax(r_m)[1]*100)):min(100, ceiling(terra::minmax(r_m)[2]*100))],
+          #     legend=FALSE, cex.main = 1,
+          #     main = paste("Projection (", i, ") \n Month:", paste(MONTH[[j]], collapse = ",")))
+          plot(r_m, col = div_pal,
+               breaks = seq(-ps, ps, length.out = length(div_pal)+1),
+               legend = FALSE, cex.main = 1,
+               main = paste("Projection (", i, ") \n Month:", paste(MONTH[[j]], collapse = ","), ttl_z))
+          mtext(text = paste("Predictive performance (", perf_name, ") =", MODEL[[i]][["eval"]][[perf_name]]),
+                side = 1, line = 2, cex = 0.7)
+        }
+  
+        # Land mask
+        plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
+        box("figure", col="black", lwd = 1)
+  
+        # --- 4.3.2. Plot the observations
+        # --- 4.3.2.1. Top biomass quartile as contour
+        plot(r_m > quantile(terra::values(r_m), 0.75, na.rm = TRUE), col = c("white","gray80"), legend=FALSE, main = "Observations")
+        # --- 4.3.2.2. Land mask
+        plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
+        box("figure", col="black", lwd = 1)
+        # --- 4.3.2.3. Observations location (keep all finite values including negative values)
+        if(CALL$DATA_TYPE == "proportions"){tmp <- QUERY$S
+        } else {tmp <- QUERY$S[!is.na(QUERY$Y$measurementvalue), ]}
+        # --- 4.3.2.4. Observation colors
+        if(CALL$DATA_TYPE == "continuous"){
+          #points(tmp$decimallongitude, tmp$decimallatitude,
+          #       col = col_numeric("inferno", domain = range(0:ps, na.rm = TRUE), alpha = 0.2, na.color = hsi_pal[100])(QUERY$Y$measurementvalue), pch = 20, cex = 0.6)
+          points(tmp$decimallongitude, tmp$decimallatitude,
+                 col = col_numeric(diverging_pal(100), domain = c(-ps, ps), alpha = 0.2, na.color = div_pal[length(div_pal)])(pmin(pmax(QUERY$Y$measurementvalue, -ps), ps)))
+        } else if(CALL$DATA_TYPE == "proportions") {
+          points(tmp$decimallongitude, tmp$decimallatitude,
+                 col = col_numeric("inferno", domain = range(QUERY$Y[,i], na.rm = TRUE), alpha = 0.2)(QUERY$Y[,i]), pch = 20, cex = 0.6)
+        } else {
+          points(tmp$decimallongitude, tmp$decimallatitude,
+                 col = "black", pch = 20, cex = 0.6)
+        }
+  
+        # --- 4.3.3. Plot the uncertainties
+        # Land mask
+        plot(land, col = "antiquewhite4", legend=FALSE, main = "Uncertainties")
+        box("figure", col="black", lwd = 1)
+        # SD x MESS plot
+        r <- bivar_map(rasterx = r_sd, rastery = r_mess, colormatrix = bivar_pal,
+                       cutx = seq(0,max(terra::values(r_sd), na.rm = TRUE), length.out = 101), cuty = 0:100)
+        plot(r[[1]], col = r[[2]], legend=FALSE, add = TRUE)
+        # Subtitle display of NSD
+        if(CALL$DATA_TYPE == "proportions"){
+          mtext(text = paste("Projection uncertainty (", names(MODEL[["MBTR"]][["eval"]])[3], ") =", round(MODEL[["MBTR"]][["eval"]][[3]],2)),
+                side = 1, line = 2, cex = 0.7)
+        } else {
+          mtext(text = paste("Projection uncertainty (NSD) =", round(MODEL[[i]][["eval"]][["NSD"]],2)),
+                side = 1, line = 2, cex = 0.7)
+        }
+  
+  
+      } # End m month loop
+    } # End zi depth loop
   } # End i model loop
 
   # --- 5. Build ensemble quality checks
@@ -252,69 +279,81 @@ standard_maps <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL,
 
   # --- 6. Build ensemble outputs
   if(CALL$ENSEMBLE == TRUE & (length(MODEL$MODEL_LIST) > 1)){
-    # --- 6.1. Build ensemble array, weighted by evaluation values, re-scale max=1
-    y_ens <- NULL
-    for(i in MODEL$MODEL_LIST){
-      y_ens <- abind(y_ens, MODEL[[i]][["proj"]][["y_hat"]],  along = 2)
-    }
-    # --- 6.2. Compute the different layers
-    # --- 6.2.1. Mean value
-    # Rescaled by the maximum to match the colorbar
-    val <- apply(y_ens, 1, function(x)(x = mean(x, na.rm = TRUE)))
-    r_m <- terra::rast(r0, vals = val)
-    r_m[r_m >  plot_scale] <-  plot_scale
-    r_m[r_m < -plot_scale] <- -plot_scale
-    
-
-    # --- 6.2.2. Coefficient of variation
-    val <- apply(y_ens, 1, function(x)(x = sd(x, na.rm = TRUE)))
-    r_sd <- terra::rast(r0, vals = val)
-    r_sd[r_sd > plot_scale*0.25] <- plot_scale*0.25
-    r_sd[r_sd <= 0] <- 1e-10 # temporary fix : modify bivarmap so that 0 is included
-
-    # --- 6.3. Plot the corresponding maps
-    # --- 6.3.1. Plot the biomass
-    # biomass or habitat suitability values
-    #plot(r_m, col = hsi_pal[max(1, floor(terra::minmax(r_m)[1]*100)):min(100, ceiling(minmax(r_m)[2]*100))], legend=FALSE,
-    #     main = "Projection ( Ensemble )")
-    plot(r_m, col = div_pal,
-         breaks = seq(-plot_scale, plot_scale, length.out = length(div_pal)+1), legend = FALSE,
-         main = "Projection ( Ensemble )")
-    mtext(text = paste("Predictive performance (", names(MODEL[["ENSEMBLE"]][["eval"]])[1], ") =", round(MODEL[["ENSEMBLE"]][["eval"]][[1]],2)),
-          side = 1, line = 2, cex = 0.7)
-    # Land mask
-    plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
-    box("figure", col="black", lwd = 1)
-
-    # --- 6.3.2. Plot the observations
-    # --- 6.3.2.1. Top biomass quartile as contour
-    plot(r_m > quantile(values(r_m), 0.75, na.rm = TRUE), col = c("white","gray80"), legend=FALSE, main = "Observations")
-    # --- 6.3.2.2. Land mask
-    plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
-    box("figure", col="black", lwd = 1)
-    # --- 6.3.2.3. Observations
-    #tmp <- QUERY$S[which(QUERY$Y$measurementvalue > 0),]
-    tmp <- QUERY$S[!is.na(QUERY$Y$measurementvalue), ]
-    if(CALL$DATA_TYPE == "continuous"){
-      #points(tmp$decimallongitude, tmp$decimallatitude,
-      #       col = col_numeric("inferno", domain = range(0:plot_scale, na.rm = TRUE), alpha = 0.2, na.color = hsi_pal[100])(QUERY$Y$measurementvalue), pch = 20, cex = 0.6)
-      points(tmp$decimallongitude, tmp$decimallatitude,
-             col = col_numeric(diverging_pal(100), domain = c(-plot_scale, plot_scale), alpha = 0.2, na.color = div_pal[length(div_pal)])(QUERY$Y$measurementvalue), pch = 20, cex = 0.6)
-    } else {
-      points(tmp$decimallongitude, tmp$decimallatitude,
-             col = "black", pch = 20)
-    }
-
-    # --- 6.3.3. Plot the uncertainties
-    # Land mask
-    plot(land, col = "antiquewhite4", legend=FALSE, main = "Uncertainties")
-    box("figure", col="black", lwd = 1)
-    # SD x MESS plot
-    r <- bivar_map(rasterx = r_sd, rastery = r_mess, colormatrix = bivar_pal,
-                   cutx = seq(0,max(terra::values(r_sd), na.rm = TRUE), length.out = 101), cuty = 0:100)
-    plot(r[[1]], col = r[[2]], legend=FALSE, add = TRUE)
-    mtext(text = paste("Projection uncertainty (", names(MODEL[["ENSEMBLE"]][["eval"]])[3], ") =", round(MODEL[["ENSEMBLE"]][["eval"]][[3]],2)),
-          side = 1, line = 2, cex = 0.7)
+    for(zi in z_idx){
+      # --- 6.1. Ensemble array [cell, boot x models, month] for the level
+      y_ens <- NULL
+      for(i in MODEL$MODEL_LIST){
+        y_i <- MODEL[[i]][["proj"]][["y_hat"]]
+        if(CALL$MODEL_4D) y_i <- y_i[, zi, , ]
+        y_ens <- abind(y_ens, y_i, along = 2)
+      }
+      ps <- if(CALL$MODEL_4D) plot_scale_z[zi] else plot_scale
+      ttl_z <- if(CALL$MODEL_4D) paste0("\n Depth: ", CALL$DEPTH_LEVELS[zi], " m (scale +-", signif(ps, 2), ")") else ""
+      if(CALL$MODEL_4D){ # mean MESS of the level (the 3D code reuses the last r_mess of the loop)
+        r_mess <- app(QUERY$MESS[[grep(paste0("@", CALL$DEPTH_LEVELS[zi], "$"), names(QUERY$MESS))]]*-1, mean, na.rm = TRUE)
+        r_mess[r_mess < 0] <- 1e-10
+        r_mess[r_mess > 100] <- 100
+      }
+      # --- 6.2. Compute the different layers
+      # --- 6.2.1. Mean value
+      # Rescaled by the maximum to match the colorbar
+      val <- apply(y_ens, 1, function(x)(x = mean(x, na.rm = TRUE)))
+      r_m <- terra::rast(r0, vals = val)
+      r_m[r_m >  ps] <-  ps
+      r_m[r_m < -ps] <- -ps
+      
+      
+      # --- 6.2.2. Coefficient of variation
+      val <- apply(y_ens, 1, function(x)(x = sd(x, na.rm = TRUE)))
+      r_sd <- terra::rast(r0, vals = val)
+      r_sd[r_sd > ps*0.25] <- ps*0.25
+      r_sd[r_sd <= 0] <- 1e-10 # temporary fix : modify bivarmap so that 0 is included
+      
+      # --- 6.3. Plot the corresponding maps
+      # --- 6.3.1. Plot the biomass
+      # biomass or habitat suitability values
+      #plot(r_m, col = hsi_pal[max(1, floor(terra::minmax(r_m)[1]*100)):min(100, ceiling(minmax(r_m)[2]*100))], legend=FALSE,
+      #     main = "Projection ( Ensemble )")
+      plot(r_m, col = div_pal,
+           breaks = seq(-ps, ps, length.out = length(div_pal)+1), legend = FALSE,
+           main = paste("Projection ( Ensemble )", ttl_z))
+      perf_ens <- if(CALL$MODEL_4D) "R2_BAL" else "R2"
+      mtext(text = paste("Predictive performance (", perf_ens, ") =", round(MODEL[["ENSEMBLE"]][["eval"]][[perf_ens]], 2)),
+            side = 1, line = 2, cex = 0.7)
+      # Land mask
+      plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
+      box("figure", col="black", lwd = 1)
+      
+      # --- 6.3.2. Plot the observations
+      # --- 6.3.2.1. Top biomass quartile as contour
+      plot(r_m > quantile(values(r_m), 0.75, na.rm = TRUE), col = c("white","gray80"), legend=FALSE, main = "Observations")
+      # --- 6.3.2.2. Land mask
+      plot(land, col = "antiquewhite4", legend=FALSE, add = TRUE)
+      box("figure", col="black", lwd = 1)
+      # --- 6.3.2.3. Observations
+      #tmp <- QUERY$S[which(QUERY$Y$measurementvalue > 0),]
+      tmp <- QUERY$S[!is.na(QUERY$Y$measurementvalue), ]
+      if(CALL$DATA_TYPE == "continuous"){
+        #points(tmp$decimallongitude, tmp$decimallatitude,
+        #       col = col_numeric("inferno", domain = range(0:ps, na.rm = TRUE), alpha = 0.2, na.color = hsi_pal[100])(QUERY$Y$measurementvalue), pch = 20, cex = 0.6)
+        points(tmp$decimallongitude, tmp$decimallatitude,
+               col = col_numeric(diverging_pal(100), domain = c(-ps, ps), alpha = 0.2, na.color = div_pal[length(div_pal)])(pmin(pmax(QUERY$Y$measurementvalue, -ps), ps)))
+      } else {
+        points(tmp$decimallongitude, tmp$decimallatitude,
+               col = "black", pch = 20)
+      }
+      
+      # --- 6.3.3. Plot the uncertainties
+      # Land mask
+      plot(land, col = "antiquewhite4", legend=FALSE, main = "Uncertainties")
+      box("figure", col="black", lwd = 1)
+      # SD x MESS plot
+      r <- bivar_map(rasterx = r_sd, rastery = r_mess, colormatrix = bivar_pal,
+                     cutx = seq(0,max(terra::values(r_sd), na.rm = TRUE), length.out = 101), cuty = 0:100)
+      plot(r[[1]], col = r[[2]], legend=FALSE, add = TRUE)
+      mtext(text = paste("Projection uncertainty (NSD) =", round(MODEL[["ENSEMBLE"]][["eval"]][["NSD"]],2)),
+            side = 1, line = 2, cex = 0.7)
+    } # End for zi depth loop
   } # End if ENSEMBLE = TRUE
 
   # --- 7. Wrap up and save
