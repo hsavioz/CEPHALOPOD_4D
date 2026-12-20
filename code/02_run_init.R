@@ -343,6 +343,7 @@ run_init <- function(FOLDER_NAME = "test_run",
     
     # --- 5.3.4. Synchronize NAs across predictors and assign to list
     if(MODEL_4D){
+      if(m == 1) env_check_levels(stack_month, ENV_VAR_3D, DEPTH_LEVELS)
       ENV_DATA[[m]] <- env_sync_levels(stack_month, ENV_VAR, ENV_VAR_3D, DEPTH_LEVELS)
     } else {
       ENV_DATA[[m]] <- synchroniseNA(stack_month)

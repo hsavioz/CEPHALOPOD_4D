@@ -76,7 +76,8 @@ proj_continuous <- function(QUERY, MODEL, CALL){
       for(m in seq_along(CALL$ENV_DATA)){
         for(zi in seq_along(levels_z)){
           out <- env_predict_level(CALL$ENV_DATA[[m]], levels_z[zi], vars, CALL$ENV_VAR_3D, boot_fit$.extracts, isTRUE(CALL$DEPTH_AS_PREDICTOR))
-          y_hat[out$ok, zi, , m] <- out$pred
+          #y_hat[out$ok, zi, , m] <- out$pred
+          if(length(out$ok) > 0) y_hat[out$ok, zi, , m] <- out$pred
         } # for zi level
         message(paste("--- PROJ :", i, "- month", m, "done \t"))
       } # for m month

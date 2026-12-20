@@ -97,6 +97,9 @@ env_predict_level <- function(R, Z, VARS, VARS_3D, FITS, DEPTH_AS_PREDICTOR){
   
   v <- terra::values(env_slice(R, Z, VARS, VARS_3D), dataframe = TRUE)
   ok <- which(stats::complete.cases(v))
+  ############
+  if(length(ok) == 0) return(list(ok = ok, pred = matrix(numeric(0), nrow = 0, ncol = length(FITS))))
+  ############
   d <- v[ok, , drop = FALSE]
   if(DEPTH_AS_PREDICTOR) d$depth <- Z
   
@@ -105,3 +108,16 @@ env_predict_level <- function(R, Z, VARS, VARS_3D, FITS, DEPTH_AS_PREDICTOR){
   return(list(ok = ok, pred = matrix(pred, nrow = nrow(d))))
 }
 
+# --- 9. Check whether the 4D predictors have their deepest common depth deeper than the deepest depth level specified
+env_check_levels <- function(R, ENV_VAR_3D, DEPTH_LEVELS){
+  zmax <- sapply(ENV_VAR_3D, function(v){
+    n <- sapply(DEPTH_LEVELS, function(z) terra::global(R[[env_layer_name(v, z)]], "notNA")[1, 1])
+    if(all(n == 0)) NA_real_ else max(DEPTH_LEVELS[n > 0])
+  })
+  names(zmax) <- ENV_VAR_3D
+  zc <- min(zmax, na.rm = TRUE)
+  if(anyNA(zmax) || any(DEPTH_LEVELS > zc))
+    stop("MODEL_4D: some DEPTH_LEVELS are deeper than the shallowest common depth of the depth-resolved predictors (", zc, " m).\n",
+         paste(names(zmax), zmax, collapse = "; "), "\nReduce DEPTH_LEVELS to <= ", zc, " m or change the predictors.")
+  invisible(zmax)
+}

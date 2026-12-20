@@ -107,6 +107,8 @@ source("./function/get_cell_neighbors.R")
 source("./function/regrid_env.R")
 source("./function/memory_cleanup.R")
 source("./function/CEPHALOPOD_to_netcdf.R")
+source("./function/array_to_nc.R")
+source("./function/downstream.R")
 # functions for 4D pipeline
 source("./function/regrid_depth.R")
 source("./function/env4d.R")
