@@ -346,6 +346,11 @@ build_obs_tables <- function(QUERY, CALL) {
                        weight = if (is.null(S$weight)) 1 else as.numeric(S$weight),
                        value_trans = value_trans)
   
+  # --- 1.4. Predictor values at the observations (QUERY$X), prefixed env_
+  X <- as.data.frame(QUERY$X)
+  names(X) <- paste0("env_", names(X))
+  s_info <- cbind(s_info, X)
+  
   # --- 2. Original observations: profile id (same position, year and month), depth range flag (4D)
   o <- QUERY$OBS_ORIGINAL
   if (!is.null(o)) {
