@@ -149,11 +149,10 @@ query_check <- function(FOLDER_NAME = NULL,
     # --- 5.4. Choose one variable within each inter-correlated clusters
     # Keeping the one with the highest Spearman and Mutual Information rel. to NULL
     cor_to_keep <- sapply(1:max(features_group), function(i){
-      tmp <- univ_feature_check %>%
-        dplyr::filter(varname %in% names(features_group[features_group == i])) %>%
-        dplyr::arrange(dplyr::desc(max(c(mutual_information, spearman)))) %>%
-        dplyr::select(varname) %>% .[,1]
-      tmp[1]
+      tmp <- univ_feature_check %>% 
+        dplyr::filter(varname %in% names(features_group[features_group == i])) %>% 
+        dplyr::arrange(dplyr::desc(pmax(mutual_information, spearman))) %>% 
+        dplyr::pull(varname)
     })
     message(paste("--- ENV_COR: Keeping variables from clusters", 1:length(cor_to_keep), ":", cor_to_keep, "\n"))
     message("Please check out the 02_env_cor.pdf file to see which environmental features were assigned to each clusters \n")
