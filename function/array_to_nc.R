@@ -12,7 +12,7 @@ write_proj_netcdf <- function(vars,
                               lat,
                               depth,
                               month,
-                              obs_sd = NULL,
+                              field_sd = NULL,
                               save_bootstraps = FALSE,
                               units = "",
                               longname = "CEPHALOPOD",
@@ -34,8 +34,8 @@ write_proj_netcdf <- function(vars,
     mu[n == 0] <- NA
     s[n < 2] <- NA
     st <- list(mean = array(mu, dim(A)[-3]), sd = array(s, dim(A)[-3]))
-    if (!is.null(obs_sd)){
-      st$nsd <- sweep(st$sd, 2, obs_sd, "/")
+    if (!is.null(field_sd)){
+      st$nsd <- sweep(st$sd, 2, field_sd, "/")
     } 
     vars <- c(st, vars)
     if (save_bootstraps){
