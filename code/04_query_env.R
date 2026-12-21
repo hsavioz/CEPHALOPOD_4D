@@ -49,16 +49,18 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
                                         value = QUERY$Y$measurementvalue)
 
   # --- 2. Re-grid sample to raster resolution and filter invalid rows
+  # Each sample is moved to the centre of the predictor cell that contains it
   res <- terra::res(CALL$ENV_DATA[[1]])[1]  # Resolution of raster
-  digit <- nchar(sub('^0+','',sub('\\.','', res)))-1  # Calculate number of decimal places in the resolution
   sample <- QUERY$S %>%
     cbind(QUERY$Y) %>%
-    mutate(
-      profile = paste(decimallongitude, decimallatitude, year, month), # original profile
-      decimallatitude = round(decimallatitude + 0.5 * res, digits = digit) - 0.5 * res,
-      decimallongitude = round(decimallongitude + 0.5 * res, digits = digit) - 0.5 * res
-    ) %>%
     dplyr::filter(!is.na(decimallatitude) & !is.na(decimallongitude) & !is.na(month)) # Remove rows with NA in lat, long, or month
+  
+  r0 <- CALL$ENV_DATA[[1]]
+  cell <- terra::cellFromXY(r0, as.matrix(sample[, c("decimallongitude", "decimallatitude")]))
+  sample <- sample[!is.na(cell), ] # outside the predictor extent
+  xy <- terra::xyFromCell(r0, cell[!is.na(cell)])
+  sample$decimallongitude <- xy[, 1]
+  sample$decimallatitude <- xy[, 2]
   
   # --- 2.1. 4D: keep the samples inside the depth range of the vertical grid
   if (CALL$MODEL_4D) {
