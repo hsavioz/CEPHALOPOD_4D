@@ -66,10 +66,17 @@ weights_select_best <- function(RES, W, OUTCOME = "measurementvalue"){
     dplyr::arrange(mean) %>% 
     dplyr::mutate(.metric = "rmse_w")
   
-  # --- 5.2. Parameters of the best configuration, in the format of select_best()
-  best <- tune::collect_metrics(RES) %>% 
-    dplyr::filter(.config == tab$.config[1], .metric == "rmse") %>% 
+  # --- 5.2. Hyper parameters of each configuration, added to the table (downstream diagnostics)
+  params <- tune::collect_metrics(RES) %>% 
+    dplyr::filter(.metric == "rmse") %>% 
     dplyr::select(-dplyr::any_of(c(".metric", ".estimator", "mean", "n", "std_err")))
+  tab <- dplyr::left_join(tab, 
+                          params, 
+                          by = ".config")
+  
+  # --- 5.3. Parameters of the best configuration, in the format of select_best()
+  best <- params %>% 
+    dplyr::filter(.config == tab$.config[1])
   
   return(list(best = best, table = tab))
 }
