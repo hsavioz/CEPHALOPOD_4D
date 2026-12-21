@@ -225,8 +225,13 @@ query_check <- function(FOLDER_NAME = NULL,
         dplyr::select(var, Overall) %>%
         dplyr::mutate(var = forcats::fct_reorder(as.factor(var), Overall, .desc = TRUE))
   
-      # --- 6.5. Extract the selected environmental variables, keeping depth as well
-      rfe_to_keep <- rfe_vip$var[1:id] %>% as.character()
+      # --- 6.5. Extract the selected environmental variables (importance averaged over folds), keeping depth as well
+      rfe_rank <- rfe_fit$variables %>%
+        dplyr::filter(Variables == max(Variables)) %>%
+        dplyr::group_by(var) %>%
+        dplyr::summarise(imp = mean(Overall)) %>%
+        dplyr::arrange(dplyr::desc(imp))
+      rfe_to_keep <- as.character(rfe_rank$var[1:id])
       rfe_to_keep <- union(rfe_to_keep, DEPTH_KEEP)
       message(paste("--- RFE : Selecting", rfe_to_keep, "\n"))
 
