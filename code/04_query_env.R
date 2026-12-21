@@ -53,6 +53,7 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
   res <- terra::res(CALL$ENV_DATA[[1]])[1]  # Resolution of raster
   sample <- QUERY$S %>%
     cbind(QUERY$Y) %>%
+    mutate(profile = paste(decimallongitude, decimallatitude, year, month)) %>% # original profile, before binning
     dplyr::filter(!is.na(decimallatitude) & !is.na(decimallongitude) & !is.na(month)) # Remove rows with NA in lat, long, or month
   
   r0 <- CALL$ENV_DATA[[1]]
