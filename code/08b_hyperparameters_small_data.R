@@ -96,15 +96,17 @@ hyperparameter <- function(FOLDER_NAME = NULL){
   # --- 2.5.1. Define the model specifications
   HP$BRT$model_spec <- boost_tree(mode = "regression",
                                   engine = "xgboost",
+                                  trees = 1000,
                                   min_n = tune(),
                                   tree_depth = tune(),
                                   learn_rate = tune(),
-                                  stop_iter = 10)
+                                  stop_iter = 10) %>% 
+    set_engine("xgboost", validation = 0.2)
   
   # --- 2.5.2. Define the grid according to built in functions
   HP$BRT$model_grid <- grid_regular(min_n(range = c(2, 20)),
                                     tree_depth(range = c(3, 10)),
-                                    learn_rate(range = c(1e-1, 1e-3)),
+                                    learn_rate(range = c(-2, -1)),
                                     levels = CALL$LEVELS)
   
   # --- 2.6. SUPPORT VECTOR MACHINE
