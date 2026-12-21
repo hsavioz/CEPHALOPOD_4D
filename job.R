@@ -17,10 +17,9 @@ target_var <- "n2oexc" # "n2o", "n2oexc", "dpn2o"
 target_unit <- "nmolkg" # "nmolkg", "natm"
 zmin <- 0
 zmax <- 800
-predictor_set <- "woa18biodepth"
+predictor_set <- "woa18bio3D4D"
 run_name <- paste0(dataset_name, "_", target_var, "_", target_unit, "_", predictor_set, "_", zmin, "-", zmax, "_", timestamp)
 
-MAX_CLUSTER = 20
 DOWNSTREAM = TRUE
 
 # --- 1. List the available species
@@ -47,20 +46,20 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                            FAST = FALSE,
                            LOAD_FROM = NULL,
                            DATA_TYPE = "continuous", # presence_only ; continuous ; proportions
-                           ENV_VAR = c(#"woa18_t_monthly_mldavg_025deg",
-                                       #"woa18_s_monthly_mldavg_025deg",
-                                       #"woa18_o_monthly_mldavg_025deg",
-                                       #"woa18_o_monthly_bmldavg0_100_025deg",
-                                       #"woa18_o_monthly_bmldavg50_150_025deg",
-                                       #"woa18_o_monthly_bsrfavg50_150_025deg",
-                                       #"woa18_A_monthly_mldavg_025deg",
-                                       #"woa18_A_monthly_bmldavg0_100_025deg",
-                                       #"woa18_A_monthly_bmldavg50_150_025deg",
-                                       #"woa18_A_monthly_bsrfavg50_150_025deg",
-                                       #"woa18_n_monthly_mldavg_025deg",
-                                       #"woa18_p_monthly_mldavg_025deg",
-                                       #"MIMOC_ML_v2.2_025deg",
-                                       #"GMIS_A_CHLA_025deg",
+                           ENV_VAR = c("woa18_t_monthly_mldavg_025deg",
+                                       "woa18_s_monthly_mldavg_025deg",
+                                       "woa18_o_monthly_mldavg_025deg",
+                                       "woa18_o_monthly_bmldavg0_100_025deg",
+                                       "woa18_o_monthly_bmldavg50_150_025deg",
+                                       "woa18_o_monthly_bsrfavg50_150_025deg",
+                                       "woa18_A_monthly_mldavg_025deg",
+                                       "woa18_A_monthly_bmldavg0_100_025deg",
+                                       "woa18_A_monthly_bmldavg50_150_025deg",
+                                       "woa18_A_monthly_bsrfavg50_150_025deg",
+                                       "woa18_n_monthly_mldavg_025deg",
+                                       "woa18_p_monthly_mldavg_025deg",
+                                       "MIMOC_ML_v2.2_025deg",
+                                       "GMIS_A_CHLA_025deg",
                                        "woa18_decav_t_monthly", 
                                        "woa18_decav_s_monthly", 
                                        "woa18_all_o_monthly", 
@@ -69,15 +68,15 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                                        "woa18_all_p_monthly", 
                                        "woa18_all_i_monthly",
                                        "climatology_M_0_0",
-                                       #"climatology_bathymetry_min_etopo1",
-                                       #"climatology_ph_total_SODA", 
+                                       "climatology_bathymetry_min_etopo1",
+                                       "climatology_ph_total_SODA", 
                                        "climatology_A_CHLA_regridded", 
                                        "climatology_A_PAR_regridded",
                                        "climatology_S_PP_regridded",
-                                       #"climatology_CHL_1998_2020_CMEMS"
-                                       "climatology_TOT_POC_CMEMS"
-                                       #"climatology_EKE_allmonths", 
-                                       #"climatology_fsle_aviso_2000_2020"
+                                       "climatology_CHL_1998_2020_CMEMS",
+                                       "climatology_TOT_POC_CMEMS",
+                                       "climatology_EKE_allmonths", 
+                                       "climatology_fsle_aviso_2000_2020"
                                        ),
                            ENV_PATH = "/net/sea/work/hsavioz/phd/cephalopod/input/PREDICTORS", # replace by local path to environmental predictors : https://data.d4science.net/m9WC
                            METHOD_PA = "density",
@@ -98,8 +97,8 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                            DEPTH_LEVELS = c(0, 10, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 700, 800),
                            DEPTH_AS_PREDICTOR = TRUE,
                            DEPTH_BINS = NULL,
-                           DEPTH_THINNING = FALSE,
-                           DEPTH_THINNING_N = NULL,
+                           DEPTH_THINNING = TRUE,
+                           DEPTH_THINNING_N = 5000,
                            CASE_WEIGHTS = TRUE,
                            CASE_WEIGHTS_MAX = NULL,
                            FOLD_BLOCK_DEG = c(5,5))

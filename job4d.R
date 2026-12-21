@@ -20,7 +20,6 @@ zmax <- 800
 predictor_set <- "woa18biodepth"
 run_name <- paste0(dataset_name, "_", target_var, "_", target_unit, "_", predictor_set, "_", zmin, "-", zmax, "_", timestamp)
 
-MAX_CLUSTER = 20
 DOWNSTREAM = TRUE
 
 # --- 1. List the available species

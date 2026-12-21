@@ -74,10 +74,12 @@ model_continuous <- function(CALL, QUERY){
       sel <- weights_select_best(model_res, as.numeric(resamples$splits[[1]]$data$weight))
       model_best <- sel$best
       MODEL[[model_name[i]]][["best_fit"]] <- sel$table[1,]
+      MODEL[[model_name[i]]][["tune_metrics"]] <- sel$table
     } else {
       model_best <- model_res %>% select_best(metric = "rmse")
       # Retrieve the corresponding RMSE as well 
       MODEL[[model_name[i]]][["best_fit"]] <- model_res %>% show_best(metric = "rmse") %>% .[1,]
+      MODEL[[model_name[i]]][["tune_metrics"]] <- tune::collect_metrics(model_res)
     }
     
     # --- 2.5. Define final workflow

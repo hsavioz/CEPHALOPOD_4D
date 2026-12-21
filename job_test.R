@@ -14,26 +14,8 @@ proj_dir <- "/net/sea/work/hsavioz/phd/cephalopod/CEPHALOPOD_4D"
 setwd(proj_dir)
 source(file = "./code/00_config.R")
 
-# --- 0.1. Test settings
-MODEL_4D <- FALSE
-FOLD_METHOD <- "lon" # "kfold" ; "lon" ; "profile"
-MODEL_LIST <- c("GLM", "GAM", "SVM", "MLP", "RF", "BRT") # "GLM", "GAM", "SVM", "MLP", "RF", "BRT"
-RFE <- FALSE
-ENV_COR <- 0.8
-N_BOOTSTRAP <- 5
-NFOLD <- 3
-DEPTH_THINNING_N <- NULL # NULL = median bin count
 
-# Parameters added, passed to run_init() only if it already accepts them
-DEPTH_LEVELS <- c(0, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000) # must contain the native toy depths 0, 50, 150, 400, 1000
-DEPTH_AS_PREDICTOR <- TRUE
-DEPTH_THINNING <- FALSE
-DEPTH_THINNING_N <- 2
-CASE_WEIGHTS <- FALSE
-CASE_WEIGHTS_MAX <- NULL
-FOLD_BLOCK_DEG <- c(1, 1) # c(lon, lat)
-
-# --- 0.2. Toy data (generated at the first run)
+# --- 0.1. Toy data (generated at the first run)
 toy_dir <- paste0(getwd(), "/tests/toy_world")
 target_dir <- paste0(toy_dir, "/TARGETS/")
 if (!file.exists(paste0(toy_dir, "/toy_truth.csv"))) {
@@ -45,11 +27,11 @@ dataset_name <- "Toy4D"
 target_var <- "n2oexc"
 target_unit <- "nmolkg"
 zmin <- 0
-zmax <- ifelse(MODEL_4D, max(DEPTH_LEVELS), 400) # toy native depths: 0, 50, 150, 400, 1000 m
+zmax <- 1000 # toy native depths: 0, 50, 150, 400, 1000 m
 predictor_set <- "toy"
-run_name <- paste0(dataset_name, "_", target_var, "_", target_unit, "_", predictor_set, "_", ifelse(MODEL_4D, "4D", "3D"), "_", zmin, "-", zmax, "_", timestamp)
+run_name <- paste0(dataset_name, "_", target_var, "_", target_unit, "_", predictor_set, "_", "4D", "_", zmin, "-", zmax, "_", timestamp)
 
-DOWNSTREAM = FALSE
+DOWNSTREAM = TRUE
 
 # --- 1. List the available species
 # Within the user defined selection criteria
@@ -80,25 +62,25 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                            PER_RANDOM = 0,
                            PA_ENV_STRATA = TRUE,
                            OUTLIER = FALSE,
-                           RFE = RFE,
-                           ENV_COR = ENV_COR,
-                           NFOLD = NFOLD,
-                           FOLD_METHOD = FOLD_METHOD,
-                           MODEL_LIST = MODEL_LIST,
+                           RFE = TRUE,
+                           ENV_COR = 0.8,
+                           NFOLD = 3,
+                           FOLD_METHOD = "profile",
+                           MODEL_LIST = c("GLM", "GAM", "SVM", "MLP", "RF", "BRT"),
                            LEVELS = 3,
                            TARGET_TRANSFORMATION = paste0(proj_dir, "/function/target_transformation_yj_auto.R"),
                            ENSEMBLE = TRUE,
-                           N_BOOTSTRAP = N_BOOTSTRAP,
+                           N_BOOTSTRAP = 10,
                            CUT = NULL,
-                           MODEL_4D = MODEL_4D,
-                           DEPTH_LEVELS = DEPTH_LEVELS,
-                           DEPTH_AS_PREDICTOR = DEPTH_AS_PREDICTOR,
+                           MODEL_4D = TRUE,
+                           DEPTH_LEVELS = c(0, 25, 50, 100, 150, 200, 300, 400, 600, 800, 1000) ,
+                           DEPTH_AS_PREDICTOR = TRUE,
                            DEPTH_BINS = NULL,
-                           DEPTH_THINNING = DEPTH_THINNING,
-                           DEPTH_THINNING_N = DEPTH_THINNING_N,
-                           CASE_WEIGHTS = CASE_WEIGHTS,
-                           CASE_WEIGHTS_MAX = CASE_WEIGHTS_MAX,
-                           FOLD_BLOCK_DEG = FOLD_BLOCK_DEG)
+                           DEPTH_THINNING = TRUE,
+                           DEPTH_THINNING_N = 300,
+                           CASE_WEIGHTS = TRUE,
+                           CASE_WEIGHTS_MAX = NULL,
+                           FOLD_BLOCK_DEG = c(5,5))
 
 
 
@@ -181,13 +163,8 @@ user_synthesis(FOLDER_NAME = run_name)
 # ADDED SECTION FOR DOWNSTREAM TREATMENTS AND PLOTS
 
 if (DOWNSTREAM) {
-  
-  source("./function/array_to_nc.R")
-  source("./function/downstream.R")
   save_outputs(run_name)
-  
 }
-
 
 # copy job_test.R to corresponding output directory
 job_path <- paste0(getwd(), "/job_test.R")

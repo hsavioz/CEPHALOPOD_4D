@@ -19,8 +19,8 @@ hyperparameter <- function(FOLDER_NAME = NULL){
   load(paste0(project_wd, "/output/", FOLDER_NAME,"/CALL.RData"))
   
   # --- 2. Fill up the object with a set of possible grids
-  # --- 2.3. GENERALIZED LINEAR MODELS
-  # --- 2.3.1. Define the model specifications
+  # --- 2.1. GENERALIZED LINEAR MODELS
+  # --- 2.1.1. Define the model specifications
   if(CALL$DATA_TYPE == "presence_only"){
     HP$GLM$model_spec <- linear_reg(mode = "regression") %>% 
       set_engine("glm", 
@@ -34,8 +34,9 @@ hyperparameter <- function(FOLDER_NAME = NULL){
       translate()
   }
   
-  # --- 2.3.2. Define the grid according to built in functions
+  # --- 2.1.2. Define the grid according to built in functions
   # No parameters to tune for engine "glm"
+  
   
   # --- 2.2. GENERALIZED ADDITIVE MODELS 
   # --- 2.2.1. Define the model specifications
@@ -61,14 +62,14 @@ hyperparameter <- function(FOLDER_NAME = NULL){
                                     levels = CALL$LEVELS)
   
   
-  # --- 2.1. RANDOM FOREST 
-  # --- 2.1.1. Define the model specifications
+  # --- 2.3. RANDOM FOREST 
+  # --- 2.3.1. Define the model specifications
   HP$RF$model_spec <- rand_forest(mode = "regression",
                                   engine = "randomForest",
                                   trees = tune(),
                                   min_n = tune())
   
-  # --- 2.1.2. Define the grid according to built in functions
+  # --- 2.3.2. Define the grid according to built in functions
   HP$RF$model_grid <- grid_regular(trees(range = c(200, 1000)),
                                    min_n(range = c(5, 20)),
                                    levels = CALL$LEVELS)
@@ -106,6 +107,20 @@ hyperparameter <- function(FOLDER_NAME = NULL){
                                     tree_depth(range = c(3, 10)),
                                     learn_rate(range = c(1e-1, 1e-3)),
                                     levels = CALL$LEVELS)
+  
+  # HP$BRT$model_spec <- boost_tree(mode = "regression", 
+  #                                 engine = "xgboost", 
+  #                                 trees = 1000, 
+  #                                 min_n = tune(), 
+  #                                 tree_depth = tune(), 
+  #                                 learn_rate = tune(), 
+  #                                 stop_iter = 10) %>% set_engine("xgboost", validation = 0.2)
+  # 
+  # HP$BRT$model_grid <- grid_regular(min_n(range = c(2, 20)), 
+  #                                   tree_depth(range = c(3, 10)), 
+  #                                   learn_rate(range = c(-2, -1)), 
+  #                                   levels = CALL$LEVELS)
+  
   
   # --- 2.6. SUPPORT VECTOR MACHINE
   # --- 2.6.1. Define the model specifications

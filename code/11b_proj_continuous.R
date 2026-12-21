@@ -199,14 +199,40 @@ proj_continuous <- function(QUERY, MODEL, CALL){
     }
 
   } # for i model loop
-
-  # --- 8. Build the ensemble NSD if there is an ensemble
+  
+  # --- 8. Build the ensemble QC with the final list of models
+  # Models can have been discarded since 10b (NSD, PRE_VIP): every ensemble value is recomputed here
   if(CALL$ENSEMBLE == TRUE & (length(MODEL$MODEL_LIST) > 1)){
-    MODEL[["ENSEMBLE"]][["eval"]][["NSD"]] <- lapply(MODEL$MODEL_LIST,
-                                                     FUN = function(x){
-                                                       x <- MODEL[[x]]$eval$NSD
-                                                     }) %>%
-      unlist() %>% mean()
+    
+    ml <- MODEL$MODEL_LIST
+    MODEL[["ENSEMBLE"]][["models"]] <- ml
+    
+    # --- 8.1. Ensemble performance and projection uncertainty
+    MODEL[["ENSEMBLE"]][["eval"]][["R2"]] <- mean(sapply(ml, function(x) MODEL[[x]]$eval$R2))
+    if(CALL$MODEL_4D){
+      MODEL[["ENSEMBLE"]][["eval"]][["R2_BAL"]] <- mean(sapply(ml, function(x) MODEL[[x]]$eval$R2_BAL))
+    }
+    MODEL[["ENSEMBLE"]][["eval"]][["NSD"]] <- mean(sapply(ml, function(x) MODEL[[x]]$eval$NSD))
+    
+    # --- 8.2. Ensemble variable importance (same as 10b section 4)
+    ens_imp <- do.call(rbind, lapply(ml, function(x) MODEL[[x]][["vip_raw"]]))
+    MODEL[["ENSEMBLE"]][["vip"]] <- ens_imp %>%
+      group_by(cv, permutation) %>%
+      mutate(value = value / sum(value) * 100 * length(ml)) %>%
+      ungroup() %>%
+      dplyr::select(variable, value) %>%
+      mutate(variable = fct_reorder(variable, value, .desc = TRUE))
+    
+    # --- 8.3. Ensemble cumulative VIP (same as 10b section 5.2)
+    MODEL[["ENSEMBLE"]][["eval"]][["CUM_VIP"]] <- MODEL[["ENSEMBLE"]][["vip"]] %>%
+      group_by(variable) %>%
+      summarise(average = mean(value)) %>%
+      dplyr::slice(1:3) %>%
+      dplyr::select(average) %>%
+      sum()
+    
+  } else {
+    MODEL[["ENSEMBLE"]] <- NULL
   } # End ENSEMBLE QC
 
   return(MODEL)

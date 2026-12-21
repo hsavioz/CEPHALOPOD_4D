@@ -40,14 +40,13 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
     features_name <- names(CALL$ENV_DATA[[1]])
   }
   
-  # --- 1.4. 4D: keep the original observations
-  if(CALL$MODEL_4D){
-    QUERY[["OBS_ORIGINAL"]] <- data.frame(decimallongitude = as.numeric(QUERY$S$decimallongitude),
-                                          decimallatitude = as.numeric(QUERY$S$decimallatitude),
-                                          depth = suppressWarnings(as.numeric(QUERY$S$depth)),
-                                          month = suppressWarnings(as.numeric(QUERY$S$month)),
-                                          value = QUERY$Y$measurementvalue)
-  }
+  # --- 1.4. keep the original observations
+  QUERY[["OBS_ORIGINAL"]] <- data.frame(decimallongitude = as.numeric(QUERY$S$decimallongitude),
+                                        decimallatitude = as.numeric(QUERY$S$decimallatitude),
+                                        depth = suppressWarnings(as.numeric(QUERY$S$depth)),
+                                        month = suppressWarnings(as.numeric(QUERY$S$month)),
+                                        year = suppressWarnings(as.numeric(QUERY$S$year)),
+                                        measurementvalue = QUERY$Y$measurementvalue)
 
   # --- 2. Re-grid sample to raster resolution and filter invalid rows
   res <- terra::res(CALL$ENV_DATA[[1]])[1]  # Resolution of raster
@@ -55,10 +54,11 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
   sample <- QUERY$S %>%
     cbind(QUERY$Y) %>%
     mutate(
+      profile = paste(decimallongitude, decimallatitude, year, month), # original profile
       decimallatitude = round(decimallatitude + 0.5 * res, digits = digit) - 0.5 * res,
       decimallongitude = round(decimallongitude + 0.5 * res, digits = digit) - 0.5 * res
     ) %>%
-    dplyr::filter(!is.na(decimallatitude) & !is.na(decimallongitude) & !is.na(month))  # Remove rows with NA in lat, long, or month
+    dplyr::filter(!is.na(decimallatitude) & !is.na(decimallongitude) & !is.na(month)) # Remove rows with NA in lat, long, or month
   
   # --- 2.1. 4D: keep the samples inside the depth range of the vertical grid
   if (CALL$MODEL_4D) {
@@ -78,10 +78,13 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
   # --- 3. Group by coordinates and month (and depth in 4D), aggregate duplicate samples
   keys <- c("decimallongitude", "decimallatitude", "month")
   if (CALL$MODEL_4D) keys <- c(keys, "depth")
+
   S <- sample %>%
     dplyr::select(-names(QUERY$Y)) %>%
     group_by(across(all_of(keys))) %>%
-    reframe(across(everything(), ~ str_flatten(unique(.x), collapse = ";"))) %>% 
+    reframe(across(!profile, ~ str_flatten(unique(.x), collapse = ";")),
+            n_raw = dplyr::n(),
+            n_profiles = dplyr::n_distinct(profile)) %>% 
     mutate(ID = row_number())  # Generate new row IDs
   
   # --- 4. Average biological measurement per group of identical coordinates, month (and depth in 4D)
@@ -90,6 +93,15 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
     group_by(across(all_of(keys))) %>%
     reframe(across(everything(), \(x) mean(x, na.rm = TRUE)), .groups = "drop") %>%
     dplyr::select(names(QUERY$Y))
+  # --- 4.1. Spread of the measurements within each bin
+  value_sd <- sample %>%
+    group_by(across(all_of(keys))) %>%
+    reframe(value_sd = sd(measurementvalue, na.rm = TRUE)) %>%
+    dplyr::pull(value_sd)
+  # --- 4.2. Keep the binned samples, before removals and thinning
+  QUERY[["OBS_BINNED"]] <- data.frame(S[, intersect(c("ID", "decimallongitude", "decimallatitude", "depth", "month", "year", "n_raw", "n_profiles"), names(S))],
+                                      value = Y$measurementvalue,
+                                      value_sd = value_sd)
   
   # --- 5. Extract environmental data for the sampling stations
   if (CALL$MODEL_4D) {
@@ -176,6 +188,7 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
   # --- 7. Environmental thinning
   # We keep one observation per environmental space bin
   # Recommended for large datasets only, alleviates bias in the environmental space
+  QUERY[["THINNED_ID"]] <- integer(0) # S$ID of the samples removed by the thinning
   
   # --- 7.0. 4D: environmental thinning would average samples from different depths, it is not used
   if (CALL$MODEL_4D & !is.null(CALL$ENV_THINNING)) {
@@ -217,6 +230,7 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
         slice_sample(n = 1) %>% 
         ungroup() %>% 
         dplyr::select(-to_group)
+      QUERY[["THINNED_ID"]] <- setdiff(S$ID, S_thinned$ID)
       S <- S_thinned
       
       Y_thinned <- cbind(Y, to_group) %>% 
@@ -253,6 +267,7 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
       N <- CALL$DEPTH_THINNING_N
       if (is.null(N)) N <- depth_thin_default(S$depth_bin)
       keep <- depth_thin_keep(S$depth_bin, N)
+      QUERY[["THINNED_ID"]] <- c(QUERY[["THINNED_ID"]], S$ID[-keep])
       S <- S[keep, ]
       X <- X[keep, , drop = FALSE]
       Y <- Y[keep, , drop = FALSE]

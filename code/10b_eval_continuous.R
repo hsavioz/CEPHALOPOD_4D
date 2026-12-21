@@ -140,6 +140,7 @@ eval_continuous <- function(CALL,
 
     # --- 2.5. Save row VIP
     MODEL[[i]][["vip"]] <- var_imp[[i]][["Percent"]]
+    MODEL[[i]][["vip_raw"]] <- var_imp[[i]][["Raw"]]
 
   } # for each model loop
 
