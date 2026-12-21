@@ -46,7 +46,7 @@ query_env <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL) {
                                         depth = suppressWarnings(as.numeric(QUERY$S$depth)),
                                         month = suppressWarnings(as.numeric(QUERY$S$month)),
                                         year = suppressWarnings(as.numeric(QUERY$S$year)),
-                                        measurementvalue = QUERY$Y$measurementvalue)
+                                        value = QUERY$Y$measurementvalue)
 
   # --- 2. Re-grid sample to raster resolution and filter invalid rows
   res <- terra::res(CALL$ENV_DATA[[1]])[1]  # Resolution of raster
