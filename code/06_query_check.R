@@ -153,6 +153,7 @@ query_check <- function(FOLDER_NAME = NULL,
         dplyr::filter(varname %in% names(features_group[features_group == i])) %>% 
         dplyr::arrange(dplyr::desc(pmax(mutual_information, spearman))) %>% 
         dplyr::pull(varname)
+      tmp[1]
     })
     message(paste("--- ENV_COR: Keeping variables from clusters", 1:length(cor_to_keep), ":", cor_to_keep, "\n"))
     message("Please check out the 02_env_cor.pdf file to see which environmental features were assigned to each clusters \n")
