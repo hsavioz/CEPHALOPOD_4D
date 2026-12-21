@@ -158,8 +158,18 @@ proj_continuous <- function(QUERY, MODEL, CALL){
     # --- 6. Compute the average bootstrap SD, normalized by the measurement values own SD
     if(CALL$MODEL_4D){
       if(n_boot == CALL$N_BOOTSTRAP){
-        mu <- apply(y_hat, c(1, 2, 4), mean)                       # mean field [cell, depth, month]
-        sd_boot <- sapply(seq_along(levels_z), function(zi) proj_nsd_level(y_hat[, zi, , ]))
+        # --- 6.1. Mean and bootstrap SD of each cell, depth and month, vectorised over the bootstraps
+        # Speed up NSD computation using vectorized operations
+        # Rows of A: cell x depth x month, columns: bootstraps
+        d_out <- dim(y_hat)[c(1, 2, 4)]
+        A <- aperm(y_hat, c(1, 2, 4, 3))
+        dim(A) <- c(prod(d_out), n_boot)
+        mu <- rowMeans(A)
+        s <- sqrt(rowSums((A - mu)^2) / (n_boot - 1))
+        rm(A)
+        dim(mu) <- d_out                                           # mean field [cell, depth, month]
+        dim(s) <- d_out                                            # bootstrap SD [cell, depth, month]
+        sd_boot <- apply(s, 2, mean, na.rm = TRUE)                 # mean bootstrap SD per level
         field_sd <- apply(mu, 2, sd, na.rm = TRUE)                 # spatial and seasonal SD per level
         NSD_LEVEL <- data.frame(depth = levels_z,
                                 sd_boot = sd_boot,
