@@ -140,7 +140,7 @@ pdp <- function(FOLDER_NAME = NULL,
       # We use control_resample > extract_fit_parsnip to extract the fit object
       boot_fit <- MODEL[[i]][["final_wf"]] %>% 
         fit_resamples(resamples = boot_split,
-                      control = control_resamples(extract = function (x) extract_fit_parsnip(x))) %>% 
+                      control = control_resamples(extract = function (x) x)) %>% 
         unnest(.extracts)
     } # if proportions or not
     

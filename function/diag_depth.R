@@ -287,7 +287,7 @@ depth_diagnostics <- function(FOLDER_NAME = NULL, SUBFOLDER_NAME = NULL, IMP_STR
           id <- rsample::complement(splits[[x]])
           id <- id[strata[d$depth_bin[id]] == g]
           if (length(id) < 30) return(NULL)
-          m <- extract_fit_parsnip(MODEL[[i]][["final_fit"]][[x]])
+          m <- tune::extract_workflow(MODEL[[i]][["final_fit"]][[x]])
           ex <- explain_tidymodels(model = m, data = d[id, ] %>% dplyr::select(all_of(vars)), y = d$measurementvalue[id], verbose = FALSE)
           mp <- model_parts(explainer = ex, loss_function = loss_root_mean_square, B = IMP_B)
           mp <- mp[mp$permutation != 0 & mp$variable != "_baseline_", ]

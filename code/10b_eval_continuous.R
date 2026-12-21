@@ -88,7 +88,7 @@ eval_continuous <- function(CALL,
         dplyr::select(measurementvalue)
       
       # --- 2.2.2. Extract final model fit
-      m <- extract_fit_parsnip(MODEL[[i]][["final_fit"]][[x]])
+      m <- tune::extract_workflow(MODEL[[i]][["final_fit"]][[x]])
       
       # --- 2.2.3. Build model explainer
       explainer <- explain_tidymodels(model = m,

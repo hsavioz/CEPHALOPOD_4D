@@ -605,7 +605,7 @@ vip_by_depth <- function(QUERY, CALL, MODEL, model, n_strata = 3, B = 5, seed = 
       id <- id[strata[d$depth_bin[id]] == g]
       if (length(id) < 30) return(NULL)
       
-      ex <- explain_tidymodels(model = extract_fit_parsnip(MODEL[[model]]$final_fit[[k]]),
+      ex <- explain_tidymodels(model = tune::extract_workflow(MODEL[[model]]$final_fit[[k]]),
                                data = d[id, vars, drop = FALSE],
                                y = d$measurementvalue[id],
                                verbose = FALSE)

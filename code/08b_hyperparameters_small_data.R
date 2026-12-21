@@ -79,12 +79,7 @@ hyperparameter <- function(FOLDER_NAME = NULL){
                            engine = "nnet",
                            hidden_units = tune(),
                            penalty = 0.01,
-                           dropout = 0,
-                           epochs = tune(),
-                           activation = NULL,
-                           learn_rate = 1e-2) %>% 
-    step_normalize() %>% 
-    translate()
+                           epochs = tune())
   
   
   # --- 2.4.2. Define the grid according to built in functions

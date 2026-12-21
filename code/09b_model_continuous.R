@@ -37,19 +37,26 @@ model_continuous <- function(CALL, QUERY){
     }
     formula <- paste0("measurementvalue ~ ", formula_vars) %>% as.formula()
     
-    # --- 2.2. Define workflow adapted to hyper parameter tuning
-    model_wf <- workflow() %>% 
-      add_variables(outcomes = "measurementvalue", predictors = QUERY$SUBFOLDER_INFO$ENV_VAR) %>% 
-      add_model(MODEL[[model_name[i]]][["model_spec"]], formula = formula)
-    
-    # --- 2.2. Define workflow adapted to hyper parameter tuning
-    model_wf <- workflow() %>% 
-      add_variables(outcomes = "measurementvalue", predictors = QUERY$SUBFOLDER_INFO$ENV_VAR) %>% 
-      add_model(MODEL[[model_name[i]]][["model_spec"]], formula = formula)
-    
-    # --- 2.2.1. Case weights: native in the workflow, or weighted resample (RF, SVM)
-    model_wf <- weights_wf(model_wf, model_name[i], case_weights)
+    # --- 2.2. Re sampling set: weights as importance weights (weighted redraw for non native algorithms)
     resamples <- weights_resamples(QUERY$FOLDS$resample_split, model_name[i], case_weights)
+    
+    # --- 2.2.1. Define workflow adapted to hyper parameter tuning
+    # special handling for MLP: predictors centred and scaled in a recipe (nnet is not scale invariant)
+    if(model_name[i] == "MLP"){
+      rec_data <- resamples$splits[[1]]$data[, c("measurementvalue", QUERY$SUBFOLDER_INFO$ENV_VAR, if(case_weights) "weight")]
+      model_rec <- recipe(measurementvalue ~ ., data = rec_data) %>% 
+        step_normalize(all_numeric_predictors())
+      model_wf <- workflow() %>% 
+        add_recipe(model_rec) %>% 
+        add_model(MODEL[[model_name[i]]][["model_spec"]])
+    } else {
+      model_wf <- workflow() %>% 
+        add_variables(outcomes = "measurementvalue", predictors = QUERY$SUBFOLDER_INFO$ENV_VAR) %>% 
+        add_model(MODEL[[model_name[i]]][["model_spec"]], formula = formula)
+    }
+    
+    # --- 2.2.2. Case weights: native in the workflow
+    model_wf <- weights_wf(model_wf, model_name[i], case_weights)
     MODEL[[model_name[i]]][["weights"]] <- weights_mode(model_name[i], case_weights)
     message("Case weights for ", model_name[i], ": ", MODEL[[model_name[i]]][["weights"]])
     

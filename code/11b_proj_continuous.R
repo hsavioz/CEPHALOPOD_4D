@@ -63,7 +63,7 @@ proj_continuous <- function(QUERY, MODEL, CALL){
     boot_i <- weights_resamples(boot_split, i, case_weights)
     boot_fit <- MODEL[[i]][["final_wf"]] %>%
       fit_resamples(resamples = boot_i,
-                    control = control_resamples(extract = function (x) extract_fit_parsnip(x),
+                    control = control_resamples(extract = function (x) x,
                                                 verbose = FALSE)) %>%
       unnest(.extracts)
 
