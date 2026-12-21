@@ -158,9 +158,16 @@ proj_continuous <- function(QUERY, MODEL, CALL){
     # --- 6. Compute the average bootstrap SD, normalized by the measurement values own SD
     if(CALL$MODEL_4D){
       if(n_boot == CALL$N_BOOTSTRAP){
+        mu <- apply(y_hat, c(1, 2, 4), mean)                       # mean field [cell, depth, month]
         sd_boot <- sapply(seq_along(levels_z), function(zi) proj_nsd_level(y_hat[, zi, , ]))
-        NSD_LEVEL <- data.frame(depth = levels_z, sd_boot = sd_boot, obs_sd = obs_sd, nsd = sd_boot / obs_sd)
-        NSD <- mean(NSD_LEVEL$nsd, na.rm = TRUE) # every level counts equally
+        field_sd <- apply(mu, 2, sd, na.rm = TRUE)                 # spatial and seasonal SD per level
+        NSD_LEVEL <- data.frame(depth = levels_z,
+                                sd_boot = sd_boot,
+                                obs_sd = obs_sd,
+                                field_sd = field_sd,
+                                nsd_obs = sd_boot / obs_sd,
+                                nsd = sd_boot / field_sd)
+        NSD <- mean(sd_boot, na.rm = TRUE) / sd(mu, na.rm = TRUE)  # whole field: the quality check
       } else {
         NSD <- NA
         message(paste("--- PROJ: Model", i, " discarded, bootstrap did not complete"))
@@ -168,7 +175,8 @@ proj_continuous <- function(QUERY, MODEL, CALL){
     } else if(dim(y_hat)[[2]] == CALL$N_BOOTSTRAP) {
       NSD <- apply(y_hat, c(1,3), function(x)(x = sd(x, na.rm = TRUE))) %>%
         mean(na.rm = TRUE)
-      NSD <- NSD / mean(y_hat, na.rm = TRUE) #NSD/sd(QUERY$Y$measurementvalue, na.rm = TRUE)
+      NSD <- NSD / sd(apply(y_hat, c(1, 3), mean), na.rm = TRUE)
+      #NSD <- NSD / mean(y_hat, na.rm = TRUE) #NSD/sd(QUERY$Y$measurementvalue, na.rm = TRUE)
     } else {
       NSD <- NA
       message(paste("--- PROJ: Model", i, " discarded, bootstrap did not complete"))
