@@ -78,6 +78,8 @@
 #' observations in its depth bin, so that every depth bin contributes equally to the fit.
 #' @param CASE_WEIGHTS_MAX NULL or numeric >= 1 - Upper limit of the ratio between the largest and 
 #' the smallest weight.
+#' @param PROJ_CORES Numeric - Number of cores used to project the months in parallel
+#' within one subfolder (MODEL_4D only). Total processes = subfolders x PROJ_CORES.
 #' 
 #' @details Various data transformations between DATA_SOURCE and DATA_TYPE include:
 #' - "occurrence" to "presence_only" (default; not recommended for > 50 targets)
@@ -127,7 +129,8 @@ run_init <- function(FOLDER_NAME = "test_run",
                      DEPTH_THINNING_N = NULL,
                      CASE_WEIGHTS = FALSE,
                      CASE_WEIGHTS_MAX = NULL,
-                     FOLD_BLOCK_DEG = c(1, 1)){
+                     FOLD_BLOCK_DEG = c(1, 1),
+                     PROJ_CORES = 1){
   
   # --- 0. Check the arguments
   # --- 0.1. Folds
@@ -421,6 +424,7 @@ run_init <- function(FOLDER_NAME = "test_run",
   CALL[["CASE_WEIGHTS"]] <- CASE_WEIGHTS
   CALL[["CASE_WEIGHTS_MAX"]] <- CASE_WEIGHTS_MAX
   CALL[["FOLD_BLOCK_DEG"]] <- FOLD_BLOCK_DEG
+  CALL[["PROJ_CORES"]] <- PROJ_CORES
   
   # --- 7. Wrap up and save
   # --- 7.1. Save file(s)

@@ -101,7 +101,8 @@ subfolder_list <- run_init(FOLDER_NAME = run_name,
                            DEPTH_THINNING_N = 5000,
                            CASE_WEIGHTS = TRUE,
                            CASE_WEIGHTS_MAX = NULL,
-                           FOLD_BLOCK_DEG = c(5,5))
+                           FOLD_BLOCK_DEG = c(5,5),
+                           PROJ_CORES = 12)
 
 # --- 3. Query biological data
 # Get the biological data of the species we wish to model

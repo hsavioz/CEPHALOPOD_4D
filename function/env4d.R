@@ -108,6 +108,32 @@ env_predict_level <- function(R, Z, VARS, VARS_3D, FITS, DEPTH_AS_PREDICTOR){
   return(list(ok = ok, pred = matrix(pred, nrow = nrow(d))))
 }
 
+# --- 8b. Predictions of a list of fitted models on all levels of one month
+# The valid cells of all levels are stacked in one table, so that each model is called
+# once per month instead of once per level (same predictions, less workflow overhead)
+# Returns idx (matrix: cell, level index) and pred (matrix: rows of idx x models)
+env_predict_month <- function(R, LEVELS, VARS, VARS_3D, FITS, DEPTH_AS_PREDICTOR){
+  
+  # Valid cells of each level (all selected predictors valid at this level)
+  d <- lapply(seq_along(LEVELS), function(zi){
+    v <- terra::values(env_slice(R, LEVELS[zi], VARS, VARS_3D), dataframe = TRUE)
+    ok <- which(stats::complete.cases(v))
+    v <- v[ok, , drop = FALSE]
+    if(DEPTH_AS_PREDICTOR) v$depth <- rep(LEVELS[zi], length(ok))
+    return(list(v = v, idx = cbind(ok, rep(zi, length(ok)))))
+  })
+  
+  # Stack the levels
+  idx <- do.call(rbind, lapply(d, function(x) x$idx))
+  d <- do.call(rbind, lapply(d, function(x) x$v))
+  if(nrow(d) == 0) return(list(idx = idx, pred = matrix(numeric(0), nrow = 0, ncol = length(FITS))))
+  
+  # One prediction per model on the stacked table
+  pred <- vapply(FITS, function(f) predict(f, d)$.pred, numeric(nrow(d)))
+  
+  return(list(idx = idx, pred = matrix(pred, nrow = nrow(d))))
+}
+
 # --- 9. Check whether the 4D predictors have their deepest common depth deeper than the deepest depth level specified
 env_check_levels <- function(R, ENV_VAR_3D, DEPTH_LEVELS){
   zmax <- sapply(ENV_VAR_3D, function(v){

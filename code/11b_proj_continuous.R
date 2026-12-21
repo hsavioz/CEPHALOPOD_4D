@@ -70,19 +70,39 @@ proj_continuous <- function(QUERY, MODEL, CALL){
     # --- 4. Loop over month for predictions
     y_hat <- NULL
     if(CALL$MODEL_4D){
-      # --- 4.1. 4D: array cell x depth x bootstrap x month, filled level by level
+      # --- 4.1. 4D: array cell x depth x bootstrap x month, one month per core
       n_boot <- length(boot_fit$.extracts)
+      n_cores <- if(i == "BRT") 1 else min(max(1, CALL$PROJ_CORES), length(CALL$ENV_DATA))
+      
+      y_month <- parallel::mclapply(seq_along(CALL$ENV_DATA), function(m){
+        out <- env_predict_month(CALL$ENV_DATA[[m]], 
+                                 levels_z, 
+                                 vars, 
+                                 CALL$ENV_VAR_3D,
+                                 boot_fit$.extracts, 
+                                 isTRUE(CALL$DEPTH_AS_PREDICTOR))
+        y_m <- array(NA_real_, dim = c(terra::ncell(r0), length(levels_z), n_boot))
+        for(b in seq_len(n_boot)){
+          y_m[cbind(out$idx, b)] <- out$pred[, b]
+        }
+        message(paste(Sys.time(), "--- PROJ :", i, "- month", m, "done \t"))
+        return(y_m)
+      }, mc.cores = n_cores, mc.preschedule = FALSE)
+      
+      # --- 4.1.1. Stop if a month failed in its child process (error, or killed e.g. out of memory)
+      failed <- which(sapply(y_month, function(x) inherits(x, "try-error") || is.null(x)))
+      if(length(failed) > 0) stop("--- PROJ : ", i, " failed for month(s) ", paste(failed, collapse = ", "))
+      
+      # --- 4.1.2. Assemble the months, freeing memory
       y_hat <- array(NA_real_, dim = c(terra::ncell(r0), length(levels_z), n_boot, length(CALL$ENV_DATA)))
-      for(m in seq_along(CALL$ENV_DATA)){
-        for(zi in seq_along(levels_z)){
-          out <- env_predict_level(CALL$ENV_DATA[[m]], levels_z[zi], vars, CALL$ENV_VAR_3D, boot_fit$.extracts, isTRUE(CALL$DEPTH_AS_PREDICTOR))
-          #y_hat[out$ok, zi, , m] <- out$pred
-          if(length(out$ok) > 0) y_hat[out$ok, zi, , m] <- out$pred
-        } # for zi level
-        message(paste("--- PROJ :", i, "- month", m, "done \t"))
-      } # for m month
+      for(m in seq_along(y_month)){
+        y_hat[, , , m] <- y_month[[m]]
+        y_month[m] <- list(NULL)
+      }
+      rm(y_month)
+      
     } else {
-      # --- 4.2 3D
+      # --- 4.2 3D: loop over months for predictions
       for(m in seq_along(CALL$ENV_DATA)){
         
         # --- 4.2.1. Load the right features
