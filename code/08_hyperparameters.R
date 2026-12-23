@@ -58,7 +58,7 @@ hyperparameter <- function(FOLDER_NAME = NULL){
   }
   
   # --- 2.2.2. Define the grid according to built in functions
-  HP$GAM$model_grid <- grid_regular(adjust_deg_free(range = c(0.5, 1.5)),
+  HP$GAM$model_grid <- grid_regular(adjust_deg_free(range = c(0.1, 1.0)),
                                     levels = CALL$LEVELS)
   
   
@@ -70,7 +70,7 @@ hyperparameter <- function(FOLDER_NAME = NULL){
                                   min_n = tune())
   
   # --- 2.3.2. Define the grid according to built in functions
-  HP$RF$model_grid <- grid_regular(trees(range = c(200, 1000)),
+  HP$RF$model_grid <- grid_regular(trees(range = c(400, 1500)),
                                    min_n(range = c(5, 20)),
                                    levels = CALL$LEVELS)
   
@@ -100,7 +100,7 @@ hyperparameter <- function(FOLDER_NAME = NULL){
     set_engine("xgboost", validation = 0.2)
   
   # --- 2.5.2. Define the grid according to built in functions
-  HP$BRT$model_grid <- grid_regular(min_n(range = c(25, 250)),
+  HP$BRT$model_grid <- grid_regular(min_n(range = c(15, 150)),
                                     tree_depth(range = c(3, 10)),
                                     learn_rate(range = c(-2, -1)),
                                     levels = CALL$LEVELS)
@@ -117,9 +117,9 @@ hyperparameter <- function(FOLDER_NAME = NULL){
     translate()
 
   # --- 2.6.2. Define the grid according to built in functions
-  HP$SVM$model_grid <- grid_regular(cost(),
-                                    rbf_sigma(),
-                                    svm_margin(),
+  HP$SVM$model_grid <- grid_regular(cost(range = c(0.07, 2)),
+                                    rbf_sigma(range = c(0.5, 1.5)),
+                                    svm_margin(range = c(0, 0.15)),
                                     levels = CALL$LEVELS)
   
   # --- 2.7. MULTIVARIATE BOOSTED TREE REGRESSOR
